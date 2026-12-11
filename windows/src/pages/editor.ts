@@ -114,7 +114,8 @@ export async function mount(root: HTMLElement) {
   root.append(
     h("style", {}, CSS),
     h("div.ed", {},
-      h("div.top", {}, toolbar, h("div.spacer"), undoBtn, redoBtn, h("span.sep.tall"), layersBtn),
+      // ferramentas no centro; desfazer/refazer e camadas no canto direito
+      h("div.top", {}, h("div"), toolbar, h("div.tright", {}, undoBtn, redoBtn, h("span.sep.tall"), layersBtn)),
       // segunda barra: opções da ferramenta (cor, espessura, fonte…); não somem em janela estreita
       h("div.sub", {}, props),
       h("div.mid", {}, stage, layersPanel),
@@ -1188,8 +1189,10 @@ const CSS = `
 .top { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 10px; background: var(--bar); border-bottom: 1px solid var(--line); }
 .top .spacer { flex: 1; }
 .sep.tall { height: 26px; margin: 0 2px; }
-.sub { display: flex; align-items: center; height: 42px; flex: none; padding: 0 12px; background: var(--bar); border-bottom: 1px solid var(--line); }
-.sub .props { flex: 1; }
+.top { display: grid; grid-template-columns: 1fr auto 1fr; }
+.tright { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.sub { display: flex; align-items: center; justify-content: center; height: 42px; flex: none; padding: 0 12px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.sub .props { flex: 0 1 auto; max-width: 100%; }
 .tools { display: flex; align-items: center; gap: 1px; flex: none; }
 .tools .icon-btn { width: 34px; height: 32px; }
 .props { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-x: auto; overflow-y: hidden; white-space: nowrap; scrollbar-width: none; }

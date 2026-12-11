@@ -56,6 +56,7 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         tb.delegate = self
         tb.displayMode = .iconOnly
         tb.allowsUserCustomization = false
+        tb.centeredItemIdentifiers = [.csTools]   // ferramentas no centro da janela
         window.toolbar = tb
         window.toolbarStyle = .unified
         let vf = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
@@ -221,7 +222,7 @@ extension NSToolbarItem.Identifier {
 
 extension AnnotateWindowController: NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.csTools, .flexibleSpace, .csHistory]
+        [.flexibleSpace, .csTools, .flexibleSpace, .csHistory]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -359,10 +360,13 @@ private struct AnnotateRootView: View {
     var body: some View {
         VStack(spacing: 0) {
             // segunda barra: opções da ferramenta (cor, espessura, fonte…); rola na horizontal se faltar espaço
-            ScrollView(.horizontal, showsIndicators: false) {
-                PropertyBar(doc: doc, controller: controller)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 40)
+            GeometryReader { g in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    // centralizada; se não couber, rola
+                    PropertyBar(doc: doc, controller: controller)
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: g.size.width, minHeight: 40)
+                }
             }
             .frame(height: 40)
             .background(.bar)
