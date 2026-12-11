@@ -110,11 +110,13 @@ export async function mount(root: HTMLElement) {
   );
   const layersBtn = iconButton("layers", "Mostrar ou ocultar camadas", () => setLayers(!layersOpen), layersOpen ? "active" : "");
 
-  // Topo numa linha só: ferramentas e, ao lado, as opções da ferramenta (cor, espessura…).
+  // Topo: ferramentas na primeira linha, opções da ferramenta na segunda.
   root.append(
     h("style", {}, CSS),
     h("div.ed", {},
-      h("div.top", {}, toolbar, h("span.sep.tall"), props, h("div.spacer"), undoBtn, redoBtn, h("span.sep.tall"), layersBtn),
+      h("div.top", {}, toolbar, h("div.spacer"), undoBtn, redoBtn, h("span.sep.tall"), layersBtn),
+      // segunda barra: opções da ferramenta (cor, espessura, fonte…); não somem em janela estreita
+      h("div.sub", {}, props),
       h("div.mid", {}, stage, layersPanel),
       h("div.bottom", {},
         h("div.zoom", {}, iconButton("minus", "Diminuir (Ctrl -)", () => setZoom(zoom / 1.25)), zoomLabel, iconButton("plus", "Aumentar (Ctrl +)", () => setZoom(zoom * 1.25))),
@@ -1186,6 +1188,8 @@ const CSS = `
 .top { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 10px; background: var(--bar); border-bottom: 1px solid var(--line); }
 .top .spacer { flex: 1; }
 .sep.tall { height: 26px; margin: 0 2px; }
+.sub { display: flex; align-items: center; height: 42px; flex: none; padding: 0 12px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.sub .props { flex: 1; }
 .tools { display: flex; align-items: center; gap: 1px; flex: none; }
 .tools .icon-btn { width: 34px; height: 32px; }
 .props { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-x: auto; overflow-y: hidden; white-space: nowrap; scrollbar-width: none; }

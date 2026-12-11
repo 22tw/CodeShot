@@ -229,7 +229,7 @@ fn builder<'a>(app: &'a AppHandle, kind: Kind, label: &str, query: &str) -> Webv
         Kind::Editor => b
             .title("CodeShot — Editor")
             .inner_size(EDITOR_W, EDITOR_H)
-            .min_inner_size(1100.0, 520.0)
+            .min_inner_size(900.0, 560.0)
             .center()
             .focused(true),
         Kind::Pin => b

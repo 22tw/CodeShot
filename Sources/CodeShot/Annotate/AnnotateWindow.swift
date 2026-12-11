@@ -51,7 +51,7 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         window.animationBehavior = .none          // abre instantâneo, sem animação de zoom
         window.delegate = self
         window.level = Prefs.bool(PK.annotateAlwaysOnTop) ? .floating : .normal
-        window.minSize = NSSize(width: 1180, height: 500)
+        window.minSize = NSSize(width: 900, height: 500)
         let tb = NSToolbar(identifier: "codeshot.annotate")
         tb.delegate = self
         tb.displayMode = .iconOnly
@@ -325,12 +325,9 @@ private struct TopBar: View {
     let select: (ToolKind) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            ToolPalette(doc: doc, select: select)
-            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1, height: 22)
-            PropertyBar(doc: doc, controller: controller)
-        }
-        .padding(.trailing, 6)
+        // só as ferramentas: as opções ficam na segunda barra, abaixo (não somem em janela estreita)
+        ToolPalette(doc: doc, select: select)
+            .padding(.trailing, 6)
     }
 }
 
@@ -361,6 +358,15 @@ private struct AnnotateRootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // segunda barra: opções da ferramenta (cor, espessura, fonte…); rola na horizontal se faltar espaço
+            ScrollView(.horizontal, showsIndicators: false) {
+                PropertyBar(doc: doc, controller: controller)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 40)
+            }
+            .frame(height: 40)
+            .background(.bar)
+            Divider()
             HStack(spacing: 0) {
                 CanvasRepresentable(doc: doc, controller: controller)
                 if doc.layersOpen {
@@ -372,7 +378,7 @@ private struct AnnotateRootView: View {
             Divider()
             AnnotateBottomBar(doc: doc, controller: controller)
         }
-        .frame(minWidth: 1180, minHeight: 440)
+        .frame(minWidth: 900, minHeight: 440)
     }
 }
 

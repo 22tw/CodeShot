@@ -1,6 +1,6 @@
 [package]
 name = "codeshot"
-version = "1.2.0"
+version = "1.2.1"
 description = "CodeShot para Windows — captura, anotação e gravação de tela"
 edition = "2021"
 
