@@ -321,7 +321,7 @@ struct MenuPanelView: View {
 private struct PanelButton<Content: View>: View {
     let action: () -> Void
     @ViewBuilder let content: (Bool) -> Content
-    @State private var hover = false
+    @Local private var hover = false
 
     var body: some View {
         Button(action: action) { content(hover).contentShape(Rectangle()) }
@@ -359,7 +359,7 @@ private struct Keys: View {
 }
 
 private struct PulseDot: View {
-    @State private var dim = false
+    @Local private var dim = false
     var body: some View {
         Circle().fill(.white).frame(width: 10, height: 10)
             .opacity(dim ? 0.35 : 1)

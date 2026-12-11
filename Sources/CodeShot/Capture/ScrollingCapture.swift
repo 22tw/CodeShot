@@ -68,13 +68,36 @@ final class ScrollingCaptureCoordinator {
         loop?.cancel(); loop = nil
     }
 
-    /// Rolagem sintética no centro da área (requer Acessibilidade).
+    /// Rolagem sintética da área (requer Acessibilidade), SEM mover o mouse.
+    /// Antes o evento ia pela fila HID com posição no centro da área, e o macOS
+    /// levava o cursor até lá a cada rolagem: o mouse ficava preso no centro.
     private func postScroll() {
         let center = Geo.flip(CGPoint(x: rect.midX, y: rect.midY))
         let amount = Int32(-(rect.height * 0.45))
         guard let ev = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: amount, wheel2: 0, wheel3: 0) else { return }
-        ev.location = center
-        ev.post(tap: .cghidEventTap)
+        if rect.contains(NSEvent.mouseLocation) {
+            // Mouse já está sobre a área: rola onde ele está, sem reposicionar.
+            ev.location = CGEvent(source: nil)?.location ?? center
+            ev.post(tap: .cghidEventTap)
+        } else if let pid = Self.ownerPID(at: center) {
+            // Mouse fora (no painel, por ex.): entrega direto ao app da área; o cursor não se move.
+            ev.location = center
+            ev.postToPid(pid)
+        }
+    }
+
+    /// App dono da janela mais à frente no ponto (coordenadas globais, origem no topo), ignorando o CodeShot.
+    private static func ownerPID(at p: CGPoint) -> pid_t? {
+        let me = ProcessInfo.processInfo.processIdentifier
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for w in list {
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
+                  (w[kCGWindowLayer as String] as? Int) == 0,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: b), r.contains(p) else { continue }
+            return pid
+        }
+        return nil
     }
 
     /// Retorna `true` se atingiu o limite de altura.
