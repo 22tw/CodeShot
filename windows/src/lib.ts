@@ -3,16 +3,23 @@ import {
   createElement,
   type IconNode,
   MousePointer2, Crop, ArrowUpRight, Slash, Square, RectangleHorizontal, Circle, Pencil, Highlighter,
-  Type, Hash, EyeOff, Flashlight, Image, Undo2, Redo2, Trash, Copy, Pin, Share2, Save, Download, X,
+  Type, EyeOff, Flashlight, Image, Undo2, Redo2, Trash, Copy, Pin, Share2, Save, Download, X,
   FolderOpen, Settings, Clock, Camera, Minus, Plus, Hand, Layers, Keyboard, Video, Film, ScanText,
   AppWindow, Monitor, Timer, Info, LayoutGrid, ArrowLeftRight, CopyPlus, Ellipsis, CircleStop, Sparkles,
   ExternalLink, Crosshair, SquareDashed, Pause, Mic, Play, RotateCcw, ClipboardCopy, Maximize,
+  Power, RefreshCw, Repeat2, ImagePlus, ChevronRight,
+  Eye, Lock, Bold, Italic, Underline, CaseSensitive, CaseUpper, CaseLower,
+  TextAlignStart, TextAlignCenter, TextAlignEnd, TextAlignJustify, PanelRight, PanelRightClose, GripVertical,
 } from "lucide";
 
 const ICONS: Record<string, IconNode> = {
   select: MousePointer2, crop: Crop, arrow: ArrowUpRight, line: Slash, rect: Square,
   filled: RectangleHorizontal, ellipse: Circle, pencil: Pencil, highlighter: Highlighter, text: Type,
-  counter: Hash, redact: EyeOff, spotlight: Flashlight, background: Image, undo: Undo2, redo: Redo2,
+  counter: [
+    ["circle", { cx: "12", cy: "12", r: "10" }],
+    ["path", { d: "M10 9.5 12.5 8v8" }],
+    ["path", { d: "M10 16h5" }],
+  ] as IconNode, redact: EyeOff, spotlight: Flashlight, background: Image, undo: Undo2, redo: Redo2,
   trash: Trash, copy: Copy, pin: Pin, share: Share2, save: Save, download: Download, x: X,
   folder: FolderOpen, settings: Settings, history: Clock, camera: Camera, minus: Minus, plus: Plus,
   hand: Hand, shadow: Layers, keyboard: Keyboard, video: Video, film: Film, ocr: ScanText,
@@ -20,6 +27,11 @@ const ICONS: Record<string, IconNode> = {
   duplicate: CopyPlus, more: Ellipsis, stop: CircleStop, sparkles: Sparkles, open: ExternalLink,
   crosshair: Crosshair, area: SquareDashed, pause: Pause, mic: Mic, play: Play, restart: RotateCcw,
   clipcopy: ClipboardCopy, fullscreen: Maximize,
+  power: Power, refresh: RefreshCw, repeat: Repeat2, imageplus: ImagePlus, chevron: ChevronRight,
+  eye: Eye, eyeoff: EyeOff, lock: Lock, bold: Bold, italic: Italic, underline: Underline,
+  casenone: CaseSensitive, caseupper: CaseUpper, caselower: CaseLower,
+  alignleft: TextAlignStart, aligncenter: TextAlignCenter, alignright: TextAlignEnd, alignjustify: TextAlignJustify,
+  layers: PanelRight, panelclose: PanelRightClose, grip: GripVertical,
 };
 
 export function icon(name: string, size?: number): SVGElement {

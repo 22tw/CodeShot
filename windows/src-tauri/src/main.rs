@@ -3,6 +3,7 @@
 
 mod actions;
 mod capture;
+mod clip;
 mod history;
 mod ocr;
 mod record;
@@ -24,6 +25,9 @@ pub struct AppState {
     pub last_area: Mutex<Option<capture::Area>>,
     pub settings: Mutex<settings::Settings>,
     pub recorder: Mutex<Option<record::Recording>>,
+    pub session: Mutex<capture::Session>,
+    pub pool: Mutex<ui::Pool>,
+    pub menu: Mutex<ui::MenuState>,
 }
 
 fn main() {
@@ -46,10 +50,12 @@ fn main() {
             settings::apply_shortcuts(&handle);
             history::cleanup(&handle);
             updater::start(&handle);
+            ui::prewarm(&handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            capture::selection_info,
+            capture::selector_ready,
+            capture::selection_frame,
             capture::finish_selection,
             capture::cancel_selection,
             settings::get_settings,
@@ -66,6 +72,16 @@ fn main() {
             record::stop_recording,
             record::recording_control,
             record::list_mics,
+            ui::warm_ready,
+            ui::warm_ack,
+            ui::show_focused,
+            ui::show_inactive,
+            ui::hide_inactive,
+            ui::selector_show,
+            ui::selector_hide,
+            ui::tray_menu_state,
+            ui::tray_menu_ready,
+            ui::tray_menu_hide,
         ])
         .build(tauri::generate_context!())
         .expect("falha ao iniciar o CodeShot")

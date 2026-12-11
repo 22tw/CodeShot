@@ -37,27 +37,36 @@ enum AnnotationRenderer {
         ctx.interpolationQuality = .high
         drawImage(doc.baseImage, in: doc.imageRect, ctx: ctx)
 
-        for o in doc.objects where o.kind == .redact { drawRedaction(o, doc: doc, ctx: ctx) }
+        let shown = doc.objects.filter { !$0.hidden }
+        for o in shown where o.kind == .redact { drawRedaction(o, doc: doc, ctx: ctx) }
 
-        let spots = doc.objects.filter { $0.kind == .spotlight }
+        let spots = shown.filter { $0.kind == .spotlight }
         if !spots.isEmpty {
             let p = CGMutablePath()
             p.addRect(canvas)
-            for s in spots { p.addRoundedRect(in: s.rect, cornerWidth: 8, cornerHeight: 8) }
+            for s in spots { p.addRoundedRect(in: s.rect, cornerWidth: 8, cornerHeight: 8, transform: rotationTransform(s)) }
             ctx.addPath(p)
             ctx.setFillColor(NSColor.black.withAlphaComponent(0.55).cgColor)
             ctx.fillPath(using: .evenOdd)
         }
 
-        for o in doc.objects where o.kind != .redact && o.kind != .spotlight { drawObject(o, ctx: ctx) }
-        ctx.restoreGState()
-
-        if includeSelection {
-            if let sel = doc.selected { drawSelection(sel, ctx: ctx) }
-            for o in doc.objects where includeSelection && (o.kind == .spotlight || o.kind == .redact) && o.id == doc.selectedID {
-                drawSelection(o, ctx: ctx)
+        for o in shown where o.kind != .redact && o.kind != .spotlight {
+            if o.rotation != 0 && !o.isLineLike {
+                ctx.saveGState(); ctx.concatenate(rotationTransform(o)); drawObject(o, ctx: ctx); ctx.restoreGState()
+            } else {
+                drawObject(o, ctx: ctx)
             }
         }
+        ctx.restoreGState()
+
+        if includeSelection, let sel = doc.selected { drawSelection(sel, ctx: ctx) }
+    }
+
+    /// Gira em volta do centro da caixa do objeto.
+    static func rotationTransform(_ o: Annotation) -> CGAffineTransform {
+        guard o.rotation != 0, !o.isLineLike else { return .identity }
+        let c = o.center
+        return CGAffineTransform(translationX: c.x, y: c.y).rotated(by: o.rotation).translatedBy(x: -c.x, y: -c.y)
     }
 
     // MARK: Fundo
@@ -89,11 +98,17 @@ enum AnnotationRenderer {
     // MARK: Ocultação (redaction)
 
     static func drawRedaction(_ o: Annotation, doc: AnnotateDocument, ctx: CGContext) {
-        let r = o.rect.intersection(doc.imageRect)
+        // girado: recorta no polígono e processa o retângulo que o envolve
+        let poly = CGMutablePath()
+        poly.addRect(o.rect, transform: rotationTransform(o))
+        let r = (o.rotation == 0 ? o.rect : poly.boundingBox).intersection(doc.imageRect)
         guard r.width > 1, r.height > 1 else { return }
         if o.redactStyle == .blackout {
-            ctx.setFillColor(NSColor.black.cgColor); ctx.fill(r); return
+            ctx.addPath(poly); ctx.setFillColor(NSColor.black.cgColor); ctx.fillPath(); return
         }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.addPath(poly); ctx.clip()
         let key = "\(o.redactStyle.rawValue)-\(r.debugDescription)"
         let img: CGImage
         if let c = doc.redactCache[key] { img = c }
@@ -185,9 +200,9 @@ enum AnnotationRenderer {
             ctx.setStrokeColor(cg); ctx.setLineWidth(o.width)
             ctx.addPath(smoothPath(o.points, smooth: Prefs.bool(PK.annotateSmoothDrawing))); ctx.strokePath()
         case .highlighter:
-            ctx.setBlendMode(.multiply)
-            ctx.setStrokeColor(o.color.withAlphaComponent(0.4).cgColor); ctx.setLineWidth(o.width * 4)
-            ctx.setLineCap(.square)
+            // cor viva e translúcida; um único traço, então as voltas não escurecem
+            ctx.setStrokeColor(o.color.withAlphaComponent(0.45).cgColor); ctx.setLineWidth(o.width * 4)
+            ctx.setLineCap(.round); ctx.setLineJoin(.round)
             ctx.addPath(smoothPath(o.points, smooth: true)); ctx.strokePath()
         case .text:
             drawText(o, ctx: ctx)
@@ -198,7 +213,7 @@ enum AnnotationRenderer {
             ctx.setFillColor(cg); ctx.fillEllipse(in: circle)
             ctx.setShadow(offset: .zero, blur: 0, color: nil)
             let s = "\(o.number)" as NSString
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: r * 1.1, weight: .bold), .foregroundColor: NSColor.white]
+            let attrs: [NSAttributedString.Key: Any] = [.font: Annotation.font(r * 1.1, TextFormat()), .foregroundColor: NSColor.white]
             let sz = s.size(withAttributes: attrs)
             s.draw(at: CGPoint(x: o.p1.x - sz.width / 2, y: o.p1.y - sz.height / 2), withAttributes: attrs)
         case .redact, .spotlight:
@@ -224,26 +239,26 @@ enum AnnotationRenderer {
 
     static func drawText(_ o: Annotation, ctx: CGContext) {
         guard !o.text.isEmpty else { return }
-        let font = Annotation.font(o.fontSize)
-        let s = o.text as NSString
+        let s = o.displayText as NSString
         let size = o.textSize()
+        let frame = CGRect(origin: o.p1, size: CGSize(width: o.wrapWidth, height: size.height))
         switch o.textStyle {
         case .box:
             applyShadow(o.shadow, ctx: ctx)
-            let box = CGRect(x: o.p1.x - 10, y: o.p1.y - 10, width: size.width + 20, height: size.height + 20)
+            let bw = o.format.align == .left ? size.width : o.wrapWidth
+            let box = CGRect(x: o.p1.x - 10, y: o.p1.y - 10, width: bw + 20, height: size.height + 20)
             ctx.setFillColor(o.color.cgColor)
             ctx.addPath(CGPath(roundedRect: box, cornerWidth: 8, cornerHeight: 8, transform: nil)); ctx.fillPath()
             ctx.setShadow(offset: .zero, blur: 0, color: nil)
-            s.draw(with: CGRect(origin: o.p1, size: size), options: [.usesLineFragmentOrigin],
-                   attributes: [.font: font, .foregroundColor: contrastColor(o.color)])
+            s.draw(with: frame, options: [.usesLineFragmentOrigin], attributes: o.textAttributes(color: contrastColor(o.color)))
         case .outline:
             applyShadow(o.shadow, ctx: ctx)
-            s.draw(with: CGRect(origin: o.p1, size: size), options: [.usesLineFragmentOrigin],
-                   attributes: [.font: font, .foregroundColor: NSColor.white, .strokeColor: o.color, .strokeWidth: -4.0])
+            var a = o.textAttributes(color: .white)
+            a[.strokeColor] = o.color; a[.strokeWidth] = -4.0
+            s.draw(with: frame, options: [.usesLineFragmentOrigin], attributes: a)
         case .plain:
             applyShadow(o.shadow, ctx: ctx)
-            s.draw(with: CGRect(origin: o.p1, size: size), options: [.usesLineFragmentOrigin],
-                   attributes: [.font: font, .foregroundColor: o.color])
+            s.draw(with: frame, options: [.usesLineFragmentOrigin], attributes: o.textAttributes(color: o.color))
         }
     }
 
@@ -255,23 +270,67 @@ enum AnnotationRenderer {
 
     // MARK: Seleção
 
-    static func handlePoints(_ o: Annotation) -> [CGPoint] {
-        if o.isLineLike { return [o.p1, o.p2] }
-        if o.isRectLike { let r = o.rect; return [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)] }
-        return []
+    /// Alças em coordenadas do documento (já giradas).
+    /// 0-3: cantos (redimensiona) · 4/5: laterais do texto (largura) · 6: girar · linhas: 0/1 nas pontas.
+    static func handles(_ o: Annotation) -> [(i: Int, p: CGPoint)] {
+        if o.isLineLike { return [(0, o.p1), (1, o.p2)] }
+        let b = o.selectionBox, c = CGPoint(x: b.midX, y: b.midY), a = o.rotation
+        var out: [(i: Int, p: CGPoint)] = [
+            CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY), CGPoint(x: b.maxX, y: b.maxY), CGPoint(x: b.minX, y: b.maxY),
+        ].enumerated().map { (i: $0.offset, p: $0.element.rotated(around: c, by: a)) }
+        if o.kind == .text {
+            out.append((4, CGPoint(x: b.minX, y: c.y).rotated(around: c, by: a)))
+            out.append((5, CGPoint(x: b.maxX, y: c.y).rotated(around: c, by: a)))
+        }
+        out.append((6, CGPoint(x: c.x, y: b.minY - 22).rotated(around: c, by: a)))
+        return out
     }
 
     static func drawSelection(_ o: Annotation, ctx: CGContext) {
+        // texto vazio é o que está sendo editado: a moldura fica em volta do campo
+        if o.hidden || (o.kind == .text && o.text.isEmpty) { return }
+        let accent = NSColor.controlAccentColor.cgColor, white = NSColor.white.cgColor
+        ctx.saveGState()
+        ctx.setStrokeColor(accent)
+        ctx.setLineWidth(1)
+        if !o.isLineLike {
+            let b = o.selectionBox, c = CGPoint(x: b.midX, y: b.midY)
+            ctx.saveGState()
+            ctx.translateBy(x: c.x, y: c.y); ctx.rotate(by: o.rotation); ctx.translateBy(x: -c.x, y: -c.y)
+            ctx.stroke(b)
+            ctx.move(to: CGPoint(x: c.x, y: b.minY)); ctx.addLine(to: CGPoint(x: c.x, y: b.minY - 22)); ctx.strokePath()
+            ctx.restoreGState()
+        }
+        for h in handles(o) {
+            if !o.isLineLike && (h.i == 4 || h.i == 5) {
+                // lateral do texto: pílula vertical (muda só a largura)
+                ctx.saveGState()
+                ctx.translateBy(x: h.p.x, y: h.p.y); ctx.rotate(by: o.rotation)
+                ctx.addPath(CGPath(roundedRect: CGRect(x: -3, y: -7, width: 6, height: 14), cornerWidth: 3, cornerHeight: 3, transform: nil))
+                ctx.setFillColor(white); ctx.drawPath(using: .fillStroke)
+                ctx.restoreGState()
+            } else if !o.isLineLike && h.i == 6 {
+                let r = CGRect(x: h.p.x - 5, y: h.p.y - 5, width: 10, height: 10)
+                ctx.setFillColor(accent); ctx.fillEllipse(in: r)
+                ctx.setStrokeColor(white); ctx.strokeEllipse(in: r); ctx.setStrokeColor(accent)
+            } else {
+                let r = CGRect(x: h.p.x - 4.5, y: h.p.y - 4.5, width: 9, height: 9)
+                ctx.setFillColor(white); ctx.fillEllipse(in: r); ctx.strokeEllipse(in: r)
+            }
+        }
+        ctx.restoreGState()
+    }
+
+    /// Borda contínua com uma bolinha em cada canto (seleção de texto, só visual).
+    static func drawCornerBox(_ r: CGRect, ctx: CGContext) {
         ctx.saveGState()
         ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
         ctx.setLineWidth(1)
-        ctx.setLineDash(phase: 0, lengths: [4, 3])
-        if !o.isLineLike { ctx.stroke(o.bounds().insetBy(dx: -3, dy: -3)) }
-        ctx.setLineDash(phase: 0, lengths: [])
-        for p in handlePoints(o) {
-            let h = CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)
+        ctx.stroke(r)
+        for p in [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)] {
+            let h = CGRect(x: p.x - 4.5, y: p.y - 4.5, width: 9, height: 9)
             ctx.setFillColor(NSColor.white.cgColor); ctx.fillEllipse(in: h)
-            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor); ctx.strokeEllipse(in: h)
+            ctx.strokeEllipse(in: h)
         }
         ctx.restoreGState()
     }

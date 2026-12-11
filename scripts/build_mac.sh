@@ -44,6 +44,9 @@ lipo -info "$APP/Contents/MacOS/$APP_NAME"
 
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" Resources/Info.plist > "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+# fonte do texto do editor (Poppins, licença OFL)
+mkdir -p "$APP/Contents/Resources/Fonts"
+cp Resources/Fonts/*.ttf Resources/Fonts/OFL.txt "$APP/Contents/Resources/Fonts/"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 # 3. Ícone (arte original gerada por código)

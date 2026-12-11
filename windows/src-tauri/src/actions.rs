@@ -1,6 +1,6 @@
 use crate::{
     capture::{self, e, Mode},
-    history, record, ui,
+    clip, history, record, ui,
 };
 use base64::Engine as _;
 use std::{fs, path::PathBuf};
@@ -87,8 +87,9 @@ pub async fn item_action(app: AppHandle, id: String, action: String) -> Result<O
     match action.as_str() {
         "copy" => {
             if item.kind == "image" {
-                let img = image::open(&item.path).map_err(e)?.to_rgba8();
-                capture::copy_image(&img)?;
+                let bytes = fs::read(&item.path).map_err(e)?;
+                let img = image::load_from_memory(&bytes).map_err(e)?.to_rgba8();
+                clip::set_image(&img, Some(&bytes))?;
             } else {
                 let mut cb = arboard::Clipboard::new().map_err(e)?;
                 cb.set_text(item.path.clone()).map_err(e)?;
@@ -123,8 +124,9 @@ pub async fn item_action(app: AppHandle, id: String, action: String) -> Result<O
     }
 }
 
-/// Recebe o PNG renderizado pelo editor.
-/// mode: "copy" | "save" | "temp" (arquivo para arrastar) | "path" (Salvar como, com `target`).
+/// Recebe o PNG renderizado pelo editor (já codificado: gravado sem recodificar).
+/// mode: "copy" (com `replace`, atualiza também o histórico) | "replace" | "save"
+/// | "temp" (arquivo para arrastar) | "path" (Salvar como, com `target`).
 #[tauri::command]
 pub async fn editor_save(
     app: AppHandle,
@@ -132,21 +134,25 @@ pub async fn editor_save(
     data: String,
     mode: String,
     target: Option<String>,
+    replace: Option<bool>,
 ) -> Result<Option<String>, String> {
     let raw = data.split_once(',').map(|(_, b)| b).unwrap_or(&data);
-    let bytes = base64::engine::general_purpose::STANDARD.decode(raw).map_err(e)?;
-    let img = image::load_from_memory(&bytes).map_err(e)?.to_rgba8();
+    let png = base64::engine::general_purpose::STANDARD.decode(raw).map_err(e)?;
     match mode.as_str() {
         "copy" => {
-            capture::copy_image(&img)?;
+            let img = image::load_from_memory(&png).map_err(e)?.to_rgba8();
+            clip::set_image(&img, Some(&png))?;
+            if replace.unwrap_or(false) {
+                history::replace_png(&app, &id, &png)?;
+            }
             Ok(None)
         }
         "replace" => {
-            history::replace_image(&app, &id, &img)?;
+            history::replace_png(&app, &id, &png)?;
             Ok(None)
         }
         "save" => {
-            let item = history::replace_image(&app, &id, &img)?;
+            let item = history::replace_png(&app, &id, &png)?;
             let p = history::export(&app, &item)?;
             Ok(Some(p.to_string_lossy().into_owned()))
         }
@@ -155,17 +161,17 @@ pub async fn editor_save(
             fs::create_dir_all(&dir).map_err(e)?;
             let name = history::file_name(&crate::settings::get(&app).file_pattern);
             let p = dir.join(format!("{name}.png"));
-            img.save(&p).map_err(e)?;
+            fs::write(&p, &png).map_err(e)?;
             Ok(Some(p.to_string_lossy().into_owned()))
         }
         "path" => {
             let p = PathBuf::from(target.ok_or("destino ausente")?);
             let is_jpg = matches!(p.extension().and_then(|x| x.to_str()), Some("jpg" | "jpeg"));
             if is_jpg {
-                let rgb = image::DynamicImage::ImageRgba8(img).to_rgb8();
+                let rgb = image::load_from_memory(&png).map_err(e)?.to_rgb8();
                 rgb.save(&p).map_err(e)?;
             } else {
-                img.save(&p).map_err(e)?;
+                fs::write(&p, &png).map_err(e)?;
             }
             Ok(Some(p.to_string_lossy().into_owned()))
         }

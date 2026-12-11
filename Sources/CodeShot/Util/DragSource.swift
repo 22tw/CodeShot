@@ -10,6 +10,8 @@ final class FileDragSourceView: NSView, NSDraggingSource {
     private var downEvent: NSEvent?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// Na toolbar do editor o clique cairia na barra de título e arrastaria a janela.
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 { onDoubleClick(); return }

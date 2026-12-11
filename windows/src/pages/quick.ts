@@ -100,4 +100,8 @@ export async function mount(root: HTMLElement) {
     }, 1000);
   }
   addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+
+  // Janela pré-carregada: aparece (sem roubar o foco) só com a miniatura pronta.
+  if (media instanceof HTMLImageElement) await media.decode().catch(() => undefined);
+  await invoke("show_inactive");
 }

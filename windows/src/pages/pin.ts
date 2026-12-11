@@ -5,6 +5,7 @@ export async function mount(root: HTMLElement) {
   const id = params.get("id")!;
   const win = getCurrentWindow();
   const img = h("img", { src: await invoke<string>("read_image_b64", { id }), draggable: false });
+  await img.decode().catch(() => undefined);
   root.append(
     h("style", {}, `
       body { background: #000; }
@@ -28,4 +29,5 @@ export async function mount(root: HTMLElement) {
     const hgt = Math.max(60, Math.round(innerHeight * f));
     await win.setSize(new LogicalSize(w, hgt));
   }, { passive: true });
+  await invoke("show_focused");
 }

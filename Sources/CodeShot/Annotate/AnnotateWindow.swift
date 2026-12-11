@@ -51,17 +51,17 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         window.animationBehavior = .none          // abre instantâneo, sem animação de zoom
         window.delegate = self
         window.level = Prefs.bool(PK.annotateAlwaysOnTop) ? .floating : .normal
-        window.minSize = NSSize(width: 860, height: 520)
+        window.minSize = NSSize(width: 1180, height: 500)
         let tb = NSToolbar(identifier: "codeshot.annotate")
         tb.delegate = self
         tb.displayMode = .iconOnly
         tb.allowsUserCustomization = false
-        tb.centeredItemIdentifiers = [.csTools]
         window.toolbar = tb
         window.toolbarStyle = .unified
         let vf = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-        let w = min(max(doc.imageSize.width + 2 * CanvasView.pad + 40, 980), vf.width * 0.9)
-        let h = min(max(doc.imageSize.height + 2 * CanvasView.pad + 150, 620), vf.height * 0.9)
+        // Largo e baixo: ferramentas e opções da ferramenta dividem uma linha só no topo.
+        let w = min(max(doc.imageSize.width + 2 * CanvasView.pad + 40, 1380), vf.width * 0.92)
+        let h = min(max(doc.imageSize.height + 2 * CanvasView.pad + 110, 620), min(vf.height * 0.82, 820))
         window.setContentSize(NSSize(width: w, height: h))
         window.center()
     }
@@ -221,7 +221,7 @@ extension NSToolbarItem.Identifier {
 
 extension AnnotateWindowController: NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, .csTools, .flexibleSpace, .csHistory]
+        [.csTools, .flexibleSpace, .csHistory]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -233,7 +233,7 @@ extension AnnotateWindowController: NSToolbarDelegate {
         let host: NSView
         switch id {
         case .csTools:
-            host = NSHostingView(rootView: ToolPalette(doc: doc, select: { [weak self] t in self?.canvas?.selectTool(t) }))
+            host = NSHostingView(rootView: TopBar(doc: doc, controller: self, select: { [weak self] t in self?.canvas?.selectTool(t) }))
             item.label = "Ferramentas"
         case .csHistory:
             host = NSHostingView(rootView: HistoryButtons(doc: doc, sync: { [weak self] in self?.canvas?.sync() }))
@@ -241,7 +241,7 @@ extension AnnotateWindowController: NSToolbarDelegate {
         default:
             return nil
         }
-        (host as? NSHostingView<ToolPalette>)?.sizingOptions = [.intrinsicContentSize]
+        (host as? NSHostingView<TopBar>)?.sizingOptions = [.intrinsicContentSize]
         (host as? NSHostingView<HistoryButtons>)?.sizingOptions = [.intrinsicContentSize]
         item.view = host
         item.isBordered = false
@@ -318,6 +318,22 @@ private struct ToolPalette: View {
     }
 }
 
+/// Linha do topo: ferramentas e, ao lado, as opções da ferramenta atual (cor, espessura…).
+private struct TopBar: View {
+    @ObservedObject var doc: AnnotateDocument
+    let controller: AnnotateWindowController
+    let select: (ToolKind) -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ToolPalette(doc: doc, select: select)
+            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1, height: 22)
+            PropertyBar(doc: doc, controller: controller)
+        }
+        .padding(.trailing, 6)
+    }
+}
+
 private struct HistoryButtons: View {
     @ObservedObject var doc: AnnotateDocument
     let sync: () -> Void
@@ -328,6 +344,10 @@ private struct HistoryButtons: View {
                 .disabled(!doc.canUndo).opacity(doc.canUndo ? 1 : 0.35)
             IconButton(symbol: "arrow.uturn.forward", help: "Refazer  ⇧⌘Z") { doc.redo(); sync() }
                 .disabled(!doc.canRedo).opacity(doc.canRedo ? 1 : 0.35)
+            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1, height: 18).padding(.horizontal, 4)
+            IconButton(symbol: "sidebar.right", active: doc.layersOpen, help: "Mostrar ou ocultar camadas") {
+                withAnimation(.easeOut(duration: 0.26)) { doc.layersOpen.toggle() }
+            }
         }
         .padding(.trailing, 4)
     }
@@ -341,13 +361,18 @@ private struct AnnotateRootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PropertyBar(doc: doc, controller: controller)
-            Divider()
-            CanvasRepresentable(doc: doc, controller: controller)
+            HStack(spacing: 0) {
+                CanvasRepresentable(doc: doc, controller: controller)
+                if doc.layersOpen {
+                    LayersPanel(doc: doc, sync: { controller.syncCanvas() })
+                        .transition(.move(edge: .trailing))
+                }
+            }
+            .clipped()
             Divider()
             AnnotateBottomBar(doc: doc, controller: controller)
         }
-        .frame(minWidth: 860, minHeight: 460)
+        .frame(minWidth: 1180, minHeight: 440)
     }
 }
 
@@ -394,12 +419,7 @@ private struct PropertyBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
-            Label(doc.tool.title, systemImage: doc.tool.symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 120, alignment: .leading)
-
+        HStack(spacing: 12) {
             switch doc.tool {
             case .background:
                 BackgroundControls(doc: doc)
@@ -428,16 +448,13 @@ private struct PropertyBar: View {
                 }
             }
 
-            Spacer(minLength: 0)
-
             if doc.selectedID != nil {
+                Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1, height: 18)
                 IconButton(symbol: "plus.square.on.square", size: 28, help: "Duplicar  ⌘D") { doc.duplicateSelected(); controller.syncCanvas() }
                 IconButton(symbol: "trash", size: 28, help: "Apagar  ⌫") { doc.deleteSelected(); controller.syncCanvas() }
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 40)
-        .background(.bar)
+        .fixedSize()
     }
 
     private var effectiveKind: ToolKind {
@@ -466,6 +483,7 @@ private struct PropertyBar: View {
         switch effectiveKind {
         case .text:
             FontSizeControl(doc: doc)
+            TextFormatControls(doc: doc, sync: { controller.syncCanvas() })
             Picker("", selection: Binding(get: { doc.textStyle }, set: { doc.textStyle = $0; doc.applyStyleToSelection(); controller.syncCanvas() })) {
                 ForEach(TextStyle.allCases) { Text($0.title).tag($0) }
             }
@@ -545,12 +563,12 @@ private struct ColorWell: View {
                             .frame(width: 24, height: 24)
                             .overlay(Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 1))
                             .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: sel ? 2.5 : 0).padding(-4))
-                            .onTapGesture { doc.color = c; doc.applyStyleToSelection(); open = false }
+                            .onTapGesture { doc.color = c; doc.applyStyleToSelection(colorChanged: true); open = false }
                     }
                 }
                 Divider()
                 ColorPicker("Personalizada", selection: Binding(get: { Color(nsColor: doc.color) },
-                                                                 set: { doc.color = NSColor($0); doc.applyStyleToSelection() }))
+                                                                 set: { doc.color = NSColor($0); doc.applyStyleToSelection(colorChanged: true) }))
                     .font(.system(size: 12))
             }
             .padding(14)
@@ -600,13 +618,18 @@ private struct WidthPicker: View {
 
 private struct FontSizeControl: View {
     @ObservedObject var doc: AnnotateDocument
+    /// Tamanho do selecionado (pode ter mudado pelos cantos) ou o padrão.
+    private var current: CGFloat {
+        if let s = doc.selected, s.kind == .text || s.kind == .counter { return s.fontSize.rounded() }
+        return doc.fontSize
+    }
     var body: some View {
         HStack(spacing: 0) {
-            step("minus") { doc.fontSize = max(10, doc.fontSize - 2) }
-            Text("\(Int(doc.fontSize))")
+            step("minus") { doc.fontSize = max(6, current - 2) }
+            Text("\(Int(current))")
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .frame(width: 30)
-            step("plus") { doc.fontSize = min(120, doc.fontSize + 2) }
+            step("plus") { doc.fontSize = min(200, current + 2) }
         }
         .frame(height: 24)
         .background(Capsule().fill(Color.primary.opacity(0.07)))
@@ -614,9 +637,184 @@ private struct FontSizeControl: View {
     }
 
     private func step(_ s: String, _ a: @escaping () -> Void) -> some View {
-        Button { a(); doc.applyStyleToSelection() } label: {
+        Button { a(); doc.applyStyleToSelection(sizeChanged: true) } label: {
             Image(systemName: s).font(.system(size: 10, weight: .bold)).frame(width: 24, height: 24).contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+/// Fonte, negrito, itálico, sublinhado, maiúsculas/minúsculas e alinhamento do texto.
+private struct TextFormatControls: View {
+    @ObservedObject var doc: AnnotateDocument
+    let sync: () -> Void
+    private var f: TextFormat { doc.selected?.kind == .text ? doc.selected!.format : doc.textFormat }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(FontFamily.allCases) { fam in
+                    Button(fam.title) { set { $0.family = fam } }
+                }
+            } label: {
+                Text(f.family.title).font(.system(size: 12, weight: .medium))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.horizontal, 8).frame(height: 24)
+            .background(Capsule().fill(Color.primary.opacity(0.07)))
+            .help("Fonte")
+            group {
+                toggle("bold", "Negrito  ⌘B", f.bold) { $0.bold = !f.bold }
+                toggle("italic", "Itálico  ⌘I", f.italic) { $0.italic = !f.italic }
+                toggle("underline", "Sublinhado  ⌘U", f.underline) { $0.underline = !f.underline }
+            }
+            group {
+                label("Aa", "Como digitado", f.textCase == .none) { $0.textCase = .none }
+                label("AA", "MAIÚSCULAS", f.textCase == .upper) { $0.textCase = .upper }
+                label("aa", "minúsculas", f.textCase == .lower) { $0.textCase = .lower }
+            }
+            group {
+                toggle("text.alignleft", "Alinhar à esquerda", f.align == .left) { $0.align = .left }
+                toggle("text.aligncenter", "Centralizar", f.align == .center) { $0.align = .center }
+                toggle("text.alignright", "Alinhar à direita", f.align == .right) { $0.align = .right }
+                toggle("text.justify", "Justificar", f.align == .justify) { $0.align = .justify }
+            }
+        }
+    }
+
+    private func set(_ change: (inout TextFormat) -> Void) { doc.setTextFormat(change); sync() }
+
+    private func group<C: View>(@ViewBuilder _ c: () -> C) -> some View {
+        HStack(spacing: 1) { c() }
+            .padding(2)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.07)))
+    }
+
+    private func toggle(_ symbol: String, _ help: String, _ on: Bool, _ change: @escaping (inout TextFormat) -> Void) -> some View {
+        segButton(on: on, help: help, change: change) { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)) }
+    }
+
+    private func label(_ text: String, _ help: String, _ on: Bool, _ change: @escaping (inout TextFormat) -> Void) -> some View {
+        segButton(on: on, help: help, change: change) { Text(text).font(.system(size: 11.5, weight: .semibold)) }
+    }
+
+    private func segButton<L: View>(on: Bool, help: String, change: @escaping (inout TextFormat) -> Void, @ViewBuilder label: () -> L) -> some View {
+        Button { set(change) } label: {
+            label()
+                .frame(width: 26, height: 20)
+                .foregroundStyle(on ? Color.accentColor : Color.primary.opacity(0.85))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(on ? Color(nsColor: .controlBackgroundColor) : .clear)
+                    .shadow(color: .black.opacity(on ? 0.15 : 0), radius: 1, y: 0.5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+// MARK: - Camadas
+
+/// Barra lateral com o que foi adicionado à imagem: selecionar, ocultar, apagar e arrastar para reordenar.
+private struct LayersPanel: View {
+    @ObservedObject var doc: AnnotateDocument
+    let sync: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Divider()
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Camadas").font(.system(size: 12.5, weight: .semibold))
+                    Spacer()
+                    IconButton(symbol: "sidebar.right", size: 28, help: "Fechar camadas") {
+                        withAnimation(.easeOut(duration: 0.26)) { doc.layersOpen = false }
+                    }
+                }
+                .padding(.leading, 14).padding(.trailing, 8).frame(height: 44)
+                Divider()
+                List {
+                    ForEach(Array(doc.objects.reversed())) { o in
+                        LayerRow(doc: doc, o: o, sync: sync)
+                            .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                            .listRowSeparator(.hidden)
+                    }
+                    .onMove { from, to in
+                        // a lista mostra de cima (frente) para baixo (fundo): reordena nessa ordem e inverte de volta
+                        doc.pushUndo()
+                        var d = Array(doc.objects.reversed())
+                        d.move(fromOffsets: from, toOffset: to)
+                        doc.objects = Array(d.reversed())
+                        sync()
+                    }
+                    if doc.objects.isEmpty {
+                        Text("O que você adicionar na imagem aparece aqui.")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                            .listRowSeparator(.hidden)
+                    }
+                    HStack(spacing: 8) {
+                        Image(systemName: "photo").font(.system(size: 12)).frame(width: 24, height: 24)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
+                        Text("Imagem").font(.system(size: 12.5))
+                        Spacer()
+                        Image(systemName: "lock.fill").font(.system(size: 10)).padding(.trailing, 6)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6).frame(height: 32)
+                    .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                    .listRowSeparator(.hidden)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+            .frame(width: 252)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+private struct LayerRow: View {
+    @ObservedObject var doc: AnnotateDocument
+    let o: Annotation
+    let sync: () -> Void
+    @Local private var hover = false
+
+    var body: some View {
+        let selected = doc.selectedID == o.id
+        HStack(spacing: 8) {
+            Image(systemName: o.symbol)
+                .font(.system(size: 12, weight: .medium))
+                .frame(width: 24, height: 24)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
+                .opacity(o.hidden ? 0.4 : 1)
+            Text(o.layerName).font(.system(size: 12.5)).lineLimit(1).truncationMode(.tail)
+                .opacity(o.hidden ? 0.4 : 1)
+            Spacer(minLength: 4)
+            if hover {
+                rowButton("trash", "Apagar") { doc.delete(o.id) }
+            }
+            rowButton(o.hidden ? "eye.slash" : "eye", o.hidden ? "Mostrar" : "Ocultar") { doc.toggleHidden(o.id) }
+        }
+        .padding(.horizontal, 6).frame(height: 32)
+        .foregroundStyle(selected ? Color.accentColor : Color.primary)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .fill(selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(hover ? 0.06 : 0)))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !o.hidden else { return }
+            doc.selectedID = o.id
+            doc.tool = .select
+            sync()
+        }
+        .onHover { hover = $0 }
+    }
+
+    private func rowButton(_ symbol: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button { action(); sync() } label: {
+            Image(systemName: symbol).font(.system(size: 12)).frame(width: 24, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(help)
     }
 }
 

@@ -1,38 +1,61 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { ask, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { h, icon, iconButton, invoke, params, popover, type Settings } from "../lib";
+import "@fontsource/poppins/400.css";
+import "@fontsource/poppins/400-italic.css";
+import "@fontsource/poppins/700.css";
+import "@fontsource/poppins/700-italic.css";
 
 // ---------------- modelo ----------------
 type Kind = "rect" | "filled" | "ellipse" | "line" | "arrow" | "pencil" | "highlighter" | "text" | "counter" | "redact" | "spotlight";
 type Tool = "select" | "crop" | Kind | "background";
 type Redact = "pixel" | "blur" | "black";
 type TextStyle = "plain" | "outline" | "box";
+type TCase = "none" | "upper" | "lower";
+type Align = "left" | "center" | "right" | "justify";
+type Family = "poppins" | "sans" | "serif" | "mono";
+interface TextFmt { bold: boolean; italic: boolean; underline: boolean; tcase: TCase; align: Align; family: Family }
 
 interface Obj {
   id: number; kind: Kind;
   x1: number; y1: number; x2: number; y2: number;
   pts?: [number, number][];
   color: string; width: number; shadow: boolean;
-  text?: string; size?: number; tstyle?: TextStyle; n?: number; redact?: Redact; inverse?: boolean;
+  text?: string; size?: number; tstyle?: TextStyle; tw?: number; auto?: boolean;
+  bold?: boolean; italic?: boolean; underline?: boolean; tcase?: TCase; align?: Align; family?: Family;
+  /** rotação em radianos, em volta do centro da caixa */
+  rot?: number;
+  hidden?: boolean; n?: number; redact?: Redact; inverse?: boolean;
 }
 
 const TOOLS: { id: Tool; key: string; title: string; icon: string }[] = [
   { id: "select", key: "V", title: "Mover", icon: "select" },
-  { id: "crop", key: "K", title: "Cortar", icon: "crop" },
-  { id: "arrow", key: "A", title: "Seta", icon: "arrow" },
-  { id: "line", key: "L", title: "Linha", icon: "line" },
-  { id: "rect", key: "R", title: "Retângulo", icon: "rect" },
-  { id: "filled", key: "F", title: "Retângulo preenchido", icon: "filled" },
-  { id: "ellipse", key: "E", title: "Elipse", icon: "ellipse" },
-  { id: "pencil", key: "D", title: "Lápis", icon: "pencil" },
-  { id: "highlighter", key: "H", title: "Marca-texto", icon: "highlighter" },
+  { id: "crop", key: "C", title: "Cortar", icon: "crop" },
+  { id: "arrow", key: "M", title: "Seta", icon: "arrow" },
+  { id: "line", key: "M", title: "Linha", icon: "line" },
+  { id: "rect", key: "M", title: "Retângulo", icon: "rect" },
+  { id: "filled", key: "M", title: "Retângulo preenchido", icon: "filled" },
+  { id: "ellipse", key: "M", title: "Elipse", icon: "ellipse" },
+  { id: "pencil", key: "L", title: "Lápis", icon: "pencil" },
+  { id: "highlighter", key: "B", title: "Marca-texto", icon: "highlighter" },
   { id: "text", key: "T", title: "Texto", icon: "text" },
-  { id: "counter", key: "C", title: "Contador", icon: "counter" },
-  { id: "redact", key: "P", title: "Ocultar (pixelizar/desfocar)", icon: "redact" },
-  { id: "spotlight", key: "M", title: "Spotlight", icon: "spotlight" },
-  { id: "background", key: "B", title: "Fundo", icon: "background" },
+  { id: "counter", key: "N", title: "Números", icon: "counter" },
+  { id: "redact", key: "O", title: "Ocultar (pixelizar/desfocar)", icon: "redact" },
+  { id: "spotlight", key: "P", title: "Lanterna", icon: "spotlight" },
+  { id: "background", key: "G", title: "Fundo", icon: "background" },
 ];
+const FAMILIES: Record<Family, [string, string]> = {
+  poppins: ["Poppins", `"Poppins","Segoe UI",sans-serif`],
+  sans: ["Sistema", `"Segoe UI Variable Text","Segoe UI",sans-serif`],
+  serif: ["Serifa", `Georgia,"Times New Roman",serif`],
+  mono: ["Mono", `"Cascadia Mono",Consolas,monospace`],
+};
+const DEFAULT_FMT: TextFmt = { bold: true, italic: false, underline: false, tcase: "none", align: "left", family: "poppins" };
+type Pt = [number, number];
+type Box = { x: number; y: number; w: number; h: number };
+/** Formas que a tecla M alterna, na ordem da barra. */
+const SHAPES: Tool[] = ["arrow", "line", "rect", "filled", "ellipse"];
 const GROUPS: Tool[][] = [["select", "crop"], ["arrow", "line", "rect", "filled", "ellipse"], ["pencil", "highlighter", "text", "counter"], ["redact", "spotlight"], ["background"]];
 const COLORS = ["#FF3B30", "#FF9500", "#FFCC00", "#34C759", "#30B0C7", "#007AFF", "#5856D6", "#AF52DE", "#FF2D55", "#1C1C1E", "#8E8E93", "#FFFFFF"];
 const WIDTHS = [2, 4, 6, 10, 16];
@@ -47,12 +70,14 @@ export async function mount(root: HTMLElement) {
 
   // estado
   let base = await loadBase(await invoke<string>("read_image_b64", { id }));
+  await Promise.all(["400", "700", "italic 400", "italic 700"].map((w) => document.fonts.load(`${w} 28px "Poppins"`))).catch(() => {});
   let objs: Obj[] = [];
   let tool: Tool = "arrow";
   let color = localStorage.getItem("cs.color") ?? "#FF3B30";
   let width = Number(localStorage.getItem("cs.width") ?? 4);
   let fontSize = 28;
   let tstyle: TextStyle = "plain";
+  const tfmt: TextFmt = { ...DEFAULT_FMT, ...JSON.parse(localStorage.getItem("cs.tfmt") ?? "{}") };
   let redact: Redact = "pixel";
   let shadow = localStorage.getItem("cs.shadow") !== "0";
   let inverse = false;
@@ -75,13 +100,22 @@ export async function mount(root: HTMLElement) {
   const sizeLabel = h("span.dim");
   const undoBtn = iconButton("undo", "Desfazer (Ctrl+Z)", () => doUndo());
   const redoBtn = iconButton("redo", "Refazer (Ctrl+Y)", () => doRedo());
+  let layersOpen = localStorage.getItem("cs.layers") !== "0";
+  const layersList = h("div.llist");
+  const layersPanel = h("aside.layers", { className: `layers ${layersOpen ? "open" : ""}` },
+    h("div.lin", {},
+      h("div.lhead", {}, h("span", {}, "Camadas"), iconButton("panelclose", "Fechar camadas", () => setLayers(false))),
+      layersList,
+    ),
+  );
+  const layersBtn = iconButton("layers", "Mostrar ou ocultar camadas", () => setLayers(!layersOpen), layersOpen ? "active" : "");
 
+  // Topo numa linha só: ferramentas e, ao lado, as opções da ferramenta (cor, espessura…).
   root.append(
     h("style", {}, CSS),
     h("div.ed", {},
-      h("div.top", {}, h("div.spacer"), toolbar, h("div.spacer.r", {}, undoBtn, redoBtn)),
-      props,
-      stage,
+      h("div.top", {}, toolbar, h("span.sep.tall"), props, h("div.spacer"), undoBtn, redoBtn, h("span.sep.tall"), layersBtn),
+      h("div.mid", {}, stage, layersPanel),
       h("div.bottom", {},
         h("div.zoom", {}, iconButton("minus", "Diminuir (Ctrl -)", () => setZoom(zoom / 1.25)), zoomLabel, iconButton("plus", "Aumentar (Ctrl +)", () => setZoom(zoom * 1.25))),
         sizeLabel,
@@ -157,22 +191,52 @@ export async function mount(root: HTMLElement) {
     } else ctx.save();
     ctx.translate(p, p);
     ctx.drawImage(base, 0, 0);
-    for (const o of objs) if (o.kind === "redact") drawRedact(o);
-    const spots = objs.filter((o) => o.kind === "spotlight");
+    const shown = objs.filter((o) => !o.hidden);
+    for (const o of shown) if (o.kind === "redact") drawRedact(o);
+    const spots = shown.filter((o) => o.kind === "spotlight");
     if (spots.length) {
       ctx.beginPath();
       ctx.rect(0, 0, base.width, base.height);
-      for (const s of spots) { const r = norm(s); ctx.roundRect(r.x, r.y, r.w, r.h, 8 * dpr()); }
+      for (const s of spots) {
+        const r = norm(s);
+        if (s.rot) polygon(rectCorners(s));
+        else ctx.roundRect(r.x, r.y, r.w, r.h, 8 * dpr());
+      }
       ctx.fillStyle = "rgba(0,0,0,.55)";
       ctx.fill("evenodd");
     }
-    for (const o of objs) if (o.kind !== "redact" && o.kind !== "spotlight") drawObj(o);
+    for (const o of shown) if (o.kind !== "redact" && o.kind !== "spotlight") withRot(o, () => drawObj(o));
     if (withSelection) {
       const s = sel();
-      if (s) drawSelection(s);
+      if (s && s !== editing && !s.hidden) drawSelection(s);
       if (tool === "crop") drawCrop();
     }
     ctx.restore();
+  }
+
+  // ---------------- geometria (rotação) ----------------
+  function rotPt([x, y]: Pt, [cx, cy]: Pt, a: number): Pt {
+    const c = Math.cos(a), s = Math.sin(a), dx = x - cx, dy = y - cy;
+    return [cx + dx * c - dy * s, cy + dx * s + dy * c];
+  }
+  function centerOf(o: Obj): Pt { const b = bounds(o); return [b.x + b.w / 2, b.y + b.h / 2]; }
+  /** Desenha o objeto girado em volta do centro da caixa dele. */
+  function withRot(o: Obj, fn: () => void) {
+    if (!o.rot || isLine(o.kind)) return fn();
+    const [cx, cy] = centerOf(o);
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(o.rot); ctx.translate(-cx, -cy);
+    fn();
+    ctx.restore();
+  }
+  /** Cantos do retângulo do objeto já girados (ocultar/lanterna). */
+  function rectCorners(o: Obj): Pt[] {
+    const r = norm(o), c: Pt = [r.x + r.w / 2, r.y + r.h / 2];
+    return ([[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]] as Pt[]).map((p) => rotPt(p, c, o.rot ?? 0));
+  }
+  function polygon(pts: Pt[]) { ctx.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]); ctx.closePath(); }
+  function translate(o: Obj, dx: number, dy: number) {
+    o.x1 += dx; o.y1 += dy; o.x2 += dx; o.y2 += dy;
+    if (o.pts) o.pts = o.pts.map(([px, py]) => [px + dx, py + dy]);
   }
 
   function withShadow(o: Obj, fn: () => void) {
@@ -195,9 +259,9 @@ export async function mount(root: HTMLElement) {
       case "arrow": withShadow(o, () => o.inverse ? arrow(o.x2, o.y2, o.x1, o.y1, lw) : arrow(o.x1, o.y1, o.x2, o.y2, lw)); break;
       case "pencil": withShadow(o, () => { ctx.beginPath(); smooth(o.pts ?? []); ctx.stroke(); }); break;
       case "highlighter":
+        // cor viva e translúcida; um único traço, então as voltas não escurecem
         ctx.save();
-        ctx.globalCompositeOperation = "multiply";
-        ctx.globalAlpha = 0.4; ctx.lineWidth = lw * 4; ctx.lineCap = "square";
+        ctx.globalAlpha = 0.45; ctx.lineWidth = lw * 4; ctx.lineCap = "round"; ctx.lineJoin = "round";
         ctx.beginPath(); smooth(o.pts ?? []); ctx.stroke();
         ctx.restore();
         break;
@@ -206,7 +270,7 @@ export async function mount(root: HTMLElement) {
         const rad = counterR(o);
         withShadow(o, () => { ctx.beginPath(); ctx.arc(o.x1, o.y1, rad, 0, Math.PI * 2); ctx.fill(); });
         ctx.fillStyle = contrast(o.color);
-        ctx.font = `700 ${rad * 1.1}px "Segoe UI Variable Display","Segoe UI",sans-serif`;
+        ctx.font = `700 ${rad * 1.1}px "Poppins","Segoe UI",sans-serif`;
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(String(o.n), o.x1, o.y1 + rad * 0.05);
         ctx.textAlign = "start";
@@ -244,44 +308,105 @@ export async function mount(root: HTMLElement) {
     ctx.lineTo(last[0], last[1]);
   }
 
-  const font = (o: Obj) => `600 ${(o.size ?? 28) * dpr()}px "Segoe UI Variable Display","Segoe UI",sans-serif`;
+  const fmt = (o: Obj): TextFmt => ({
+    bold: o.bold ?? true, italic: o.italic ?? false, underline: o.underline ?? false,
+    tcase: o.tcase ?? "none", align: o.align ?? "left", family: o.family ?? "poppins",
+  });
+  const fontCSS = (o: Obj, px: number) => { const f = fmt(o); return `${f.italic ? "italic " : ""}${f.bold ? 700 : 400} ${px}px ${FAMILIES[f.family][1]}`; };
+  const font = (o: Obj) => fontCSS(o, (o.size ?? 28) * dpr());
+  const caseText = (o: Obj) => { const t = o.text ?? "", c = fmt(o).tcase; return c === "upper" ? t.toLocaleUpperCase("pt-BR") : c === "lower" ? t.toLocaleLowerCase("pt-BR") : t; };
+  /** Largura padrão da caixa de texto, em pixels da imagem; não passa da borda direita. */
+  function defaultTextWidth(o: Obj) {
+    const s = (o.size ?? 28) * dpr();
+    return Math.max(s * 4, Math.min(s * 10, base.width - o.x1 - 8 * dpr()));
+  }
+  /** Quebra o texto em linhas que cabem na largura da caixa (por palavra; palavra longa quebra por letra). */
+  function wrap(text: string, max: number): { s: string; end: boolean }[] {
+    const fits = (t: string) => ctx.measureText(t).width <= max;
+    const out: { s: string; end: boolean }[] = [];
+    for (const para of text.split("\n")) {
+      let line = "";
+      for (const word of para.split(/(\s+)/)) {
+        if (!word) continue;
+        if (fits(line + word)) { line += word; continue; }
+        if (!word.trim()) { out.push({ s: line, end: false }); line = ""; continue; }
+        if (line.trim()) { out.push({ s: line.trimEnd(), end: false }); line = ""; }
+        if (fits(word)) { line = word; continue; }
+        for (const ch of word) {
+          if (line && !fits(line + ch)) { out.push({ s: line, end: false }); line = ""; }
+          line += ch;
+        }
+      }
+      out.push({ s: line.trimEnd(), end: true });
+    }
+    return out;
+  }
   function textBox(o: Obj) {
     ctx.font = font(o);
-    const lines = (o.text ?? "").split("\n");
+    const tw = o.tw ?? defaultTextWidth(o);
+    const lines = wrap(caseText(o), tw);
     const lh = (o.size ?? 28) * dpr() * 1.25;
-    const w = Math.max(...lines.map((l) => ctx.measureText(l).width), 4);
-    return { lines, lh, w, h: lh * lines.length };
+    const align = fmt(o).align;
+    const just = (i: number) => align === "justify" && !lines[i].end && /\s/.test(lines[i].s.trim());
+    const widths = lines.map((l, i) => (just(i) ? tw : ctx.measureText(l.s).width));
+    const offs = widths.map((w) => (align === "center" ? (tw - w) / 2 : align === "right" ? tw - w : 0));
+    const inner = Math.max(...widths, 4);
+    return { lines, lh, w: tw, inner, widths, offs, just, h: lh * lines.length };
   }
   function drawText(o: Obj) {
     if (!o.text) return;
     const b = textBox(o);
     ctx.font = font(o);
-    ctx.textBaseline = "top";
+    // "middle" na metade da linha divide o espaço entre cima e baixo, como no CSS
+    ctx.textBaseline = "middle";
+    const y0 = o.y1 + b.lh / 2;
+    const each = (fn: (s: string, x: number, y: number) => void) => b.lines.forEach((l, i) => {
+      const y = y0 + i * b.lh;
+      if (!b.just(i)) return fn(l.s, o.x1 + b.offs[i], y);
+      const words = l.s.trim().split(/\s+/);
+      const total = words.reduce((a, w) => a + ctx.measureText(w).width, 0);
+      const gap = (b.w - total) / (words.length - 1);
+      let x = o.x1;
+      for (const w of words) { fn(w, x, y); x += ctx.measureText(w).width + gap; }
+    });
+    const underline = (c: string) => {
+      if (!fmt(o).underline) return;
+      const size = (o.size ?? 28) * dpr(), t = Math.max(1, size / 14);
+      ctx.fillStyle = c;
+      b.lines.forEach((l, i) => { if (l.s.trim()) ctx.fillRect(o.x1 + b.offs[i], y0 + i * b.lh + size * 0.42, b.widths[i], t); });
+    };
     if (o.tstyle === "box") {
       const p = 10 * dpr();
-      withShadow(o, () => { ctx.fillStyle = o.color; ctx.beginPath(); ctx.roundRect(o.x1 - p, o.y1 - p, b.w + p * 2, b.h + p * 2, 8 * dpr()); ctx.fill(); });
+      const left = Math.min(...b.offs), right = Math.max(...b.offs.map((x, i) => x + b.widths[i]));
+      withShadow(o, () => { ctx.fillStyle = o.color; ctx.beginPath(); ctx.roundRect(o.x1 + left - p, o.y1 - p, right - left + p * 2, b.h + p * 2, 8 * dpr()); ctx.fill(); });
       ctx.fillStyle = contrast(o.color);
-      b.lines.forEach((l, i) => ctx.fillText(l, o.x1, o.y1 + i * b.lh));
+      each((t, x, y) => ctx.fillText(t, x, y));
+      underline(contrast(o.color));
     } else if (o.tstyle === "outline") {
       withShadow(o, () => {
         ctx.lineWidth = Math.max(3, (o.size ?? 28) / 7) * dpr(); ctx.strokeStyle = o.color; ctx.lineJoin = "round";
-        b.lines.forEach((l, i) => ctx.strokeText(l, o.x1, o.y1 + i * b.lh));
+        each((t, x, y) => ctx.strokeText(t, x, y));
       });
       ctx.fillStyle = "#fff";
-      b.lines.forEach((l, i) => ctx.fillText(l, o.x1, o.y1 + i * b.lh));
+      each((t, x, y) => ctx.fillText(t, x, y));
+      underline("#fff");
     } else {
-      withShadow(o, () => { ctx.fillStyle = o.color; b.lines.forEach((l, i) => ctx.fillText(l, o.x1, o.y1 + i * b.lh)); });
+      withShadow(o, () => { ctx.fillStyle = o.color; each((t, x, y) => ctx.fillText(t, x, y)); underline(o.color); });
     }
   }
 
   const counterR = (o: Obj) => Math.max(14, (o.size ?? 28) * 0.62) * dpr();
 
   function drawRedact(o: Obj) {
-    const r = norm(o);
-    if (r.w < 2 || r.h < 2) return;
-    if (o.redact === "black") { ctx.fillStyle = "#000"; ctx.fillRect(r.x, r.y, r.w, r.h); return; }
+    const n = norm(o);
+    if (n.w < 2 || n.h < 2) return;
+    // girado: recorta no polígono e processa o retângulo que o envolve
+    const poly = rectCorners(o);
+    const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
+    const r = o.rot ? { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } : n;
+    if (o.redact === "black") { ctx.fillStyle = "#000"; ctx.beginPath(); polygon(poly); ctx.fill(); return; }
     ctx.save();
-    ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+    ctx.beginPath(); polygon(poly); ctx.clip();
     if (o.redact === "blur") {
       ctx.filter = `blur(${Math.max(8, Math.min(r.w, r.h) / 10)}px)`;
       ctx.drawImage(base, r.x - 20, r.y - 20, r.w + 40, r.h + 40, r.x - 20, r.y - 20, r.w + 40, r.h + 40);
@@ -299,11 +424,28 @@ export async function mount(root: HTMLElement) {
     ctx.restore();
   }
 
-  function handles(o: Obj): [number, number][] {
-    if (isLine(o.kind)) return [[o.x1, o.y1], [o.x2, o.y2]];
-    if (isPath(o.kind) || o.kind === "text" || o.kind === "counter") return [];
-    const r = norm(o);
-    return [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
+  /** Caixa de seleção (sem rotação). Texto ganha uma folga em volta. */
+  function boxOf(o: Obj): Box {
+    const b = bounds(o), m = o.kind === "text" ? 6 * dpr() : 0;
+    return { x: b.x - m, y: b.y - m, w: b.w + m * 2, h: b.h + m * 2 };
+  }
+  const boxCorners = (b: Box): Pt[] => [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]];
+  /**
+   * Alças do objeto, em coordenadas da imagem (já giradas).
+   * 0-3: cantos (redimensiona) · 4/5: laterais do texto (largura) · 6: girar · linhas: 0/1 nas pontas.
+   */
+  function handles(o: Obj): { i: number; p: Pt }[] {
+    if (isLine(o.kind)) return [{ i: 0, p: [o.x1, o.y1] }, { i: 1, p: [o.x2, o.y2] }];
+    const b = boxOf(o), c: Pt = [b.x + b.w / 2, b.y + b.h / 2], a = o.rot ?? 0;
+    const out = boxCorners(b).map((p, i) => ({ i, p: rotPt(p, c, a) }));
+    if (o.kind === "text") out.push({ i: 4, p: rotPt([b.x, c[1]], c, a) }, { i: 5, p: rotPt([b.x + b.w, c[1]], c, a) });
+    out.push({ i: 6, p: rotPt([c[0], b.y - 24 * dpr()], c, a) });
+    return out;
+  }
+  function handleAt(o: Obj, x: number, y: number) {
+    const hs = handles(o);
+    const order = isLine(o.kind) ? hs : [...hs.filter((q) => q.i === 6), ...hs.filter((q) => q.i !== 6)];
+    return order.find((q) => Math.hypot(q.p[0] - x, q.p[1] - y) <= 9 * dpr()) ?? null;
   }
 
   function bounds(o: Obj) {
@@ -319,16 +461,32 @@ export async function mount(root: HTMLElement) {
 
   function drawSelection(o: Obj) {
     ctx.save();
-    ctx.strokeStyle = "#4f5bf5"; ctx.lineWidth = 1.5 * dpr();
+    const accent = "#4f5bf5";
+    ctx.strokeStyle = accent; ctx.lineWidth = 1.5 * dpr();
     if (!isLine(o.kind)) {
-      ctx.setLineDash([5 * dpr(), 4 * dpr()]);
-      const b = bounds(o), m = 4 * dpr();
-      ctx.strokeRect(b.x - m, b.y - m, b.w + m * 2, b.h + m * 2);
-      ctx.setLineDash([]);
+      const b = boxOf(o), c: Pt = [b.x + b.w / 2, b.y + b.h / 2];
+      ctx.save();
+      ctx.translate(c[0], c[1]); ctx.rotate(o.rot ?? 0); ctx.translate(-c[0], -c[1]);
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+      ctx.beginPath(); ctx.moveTo(c[0], b.y); ctx.lineTo(c[0], b.y - 24 * dpr()); ctx.stroke();
+      ctx.restore();
     }
-    for (const [x, y] of handles(o)) {
-      ctx.beginPath(); ctx.arc(x, y, 5 * dpr(), 0, Math.PI * 2);
-      ctx.fillStyle = "#fff"; ctx.fill(); ctx.stroke();
+    for (const { i, p: [x, y] } of handles(o)) {
+      ctx.beginPath();
+      if (!isLine(o.kind) && (i === 4 || i === 5)) {
+        // lateral do texto: pílula vertical (muda só a largura)
+        ctx.save(); ctx.translate(x, y); ctx.rotate(o.rot ?? 0);
+        ctx.roundRect(-3 * dpr(), -8 * dpr(), 6 * dpr(), 16 * dpr(), 3 * dpr());
+        ctx.restore();
+        ctx.fillStyle = "#fff"; ctx.fill(); ctx.stroke();
+      } else if (!isLine(o.kind) && i === 6) {
+        ctx.arc(x, y, 5.5 * dpr(), 0, Math.PI * 2);
+        ctx.fillStyle = accent; ctx.fill();
+        ctx.strokeStyle = "#fff"; ctx.stroke(); ctx.strokeStyle = accent;
+      } else {
+        ctx.arc(x, y, 5 * dpr(), 0, Math.PI * 2);
+        ctx.fillStyle = "#fff"; ctx.fill(); ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -350,6 +508,20 @@ export async function mount(root: HTMLElement) {
     ctx.restore();
   }
 
+  /** Texto simples com cor automática: preto sobre fundo claro, branco sobre fundo escuro. */
+  function autoColor(o: Obj) {
+    if (o.kind !== "text" || !o.auto || (o.tstyle ?? "plain") !== "plain") return;
+    const b = textBox(o);
+    const x = Math.max(0, Math.floor(o.x1)), y = Math.max(0, Math.floor(o.y1));
+    const w = Math.min(base.width - x, Math.ceil(b.w)), hh = Math.min(base.height - y, Math.ceil(b.h));
+    if (w < 1 || hh < 1) return;
+    const d = base.getContext("2d")!.getImageData(x, y, w, hh).data;
+    const step = Math.max(1, Math.floor((w * hh) / 4000)) * 4;
+    let sum = 0, n = 0;
+    for (let i = 0; i < d.length; i += step) { sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; n++; }
+    o.color = sum / n > 140 ? "#000000" : "#FFFFFF";
+  }
+
   function contrast(hex: string) {
     const n = parseInt(hex.slice(1), 16);
     const l = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
@@ -361,6 +533,8 @@ export async function mount(root: HTMLElement) {
     | { t: "create"; id: number }
     | { t: "move"; id: number; lx: number; ly: number; moved: boolean }
     | { t: "handle"; id: number; i: number; moved: boolean }
+    | { t: "scale"; id: number; i: number; orig: Obj; box: Box; moved: boolean }
+    | { t: "rotate"; id: number; c: Pt; moved: boolean }
     | { t: "crop"; sx: number; sy: number };
   let drag: Drag | null = null;
 
@@ -371,8 +545,11 @@ export async function mount(root: HTMLElement) {
 
   function hit(x: number, y: number): Obj | null {
     const tol = 6 * dpr();
+    const px = x, py = y;
     for (let i = objs.length - 1; i >= 0; i--) {
       const o = objs[i];
+      if (o.hidden) continue;
+      [x, y] = o.rot && !isLine(o.kind) ? rotPt([px, py], centerOf(o), -o.rot) : [px, py];
       if (isLine(o.kind)) {
         const d = distSeg(x, y, o.x1, o.y1, o.x2, o.y2);
         if (d <= Math.max(tol, o.width * dpr())) return o;
@@ -402,9 +579,14 @@ export async function mount(root: HTMLElement) {
     commitText();
     const [x, y] = pt(e);
     const s = sel();
-    if (s) {
-      const i = handles(s).findIndex(([hx, hy]) => Math.hypot(hx - x, hy - y) <= 8 * dpr());
-      if (i >= 0) { drag = { t: "handle", id: s.id, i, moved: false }; return; }
+    if (s && !s.hidden) {
+      const hd = handleAt(s, x, y);
+      if (hd) {
+        if (isLine(s.kind)) drag = { t: "handle", id: s.id, i: hd.i, moved: false };
+        else if (hd.i === 6) drag = { t: "rotate", id: s.id, c: centerOf(s), moved: false };
+        else drag = { t: "scale", id: s.id, i: hd.i, orig: structuredClone(s), box: boxOf(s), moved: false };
+        return;
+      }
     }
     if (e.detail === 2) { const o = hit(x, y); if (o?.kind === "text") return editText(o); }
     if (tool === "select" || tool === "background") {
@@ -418,7 +600,7 @@ export async function mount(root: HTMLElement) {
     if (existing && existing.kind === tool) { selected = existing.id; drag = { t: "move", id: existing.id, lx: x, ly: y, moved: false }; refreshBars(); render(); return; }
     snapshot();
     const o: Obj = { id: seq++, kind: tool as Kind, x1: x, y1: y, x2: x, y2: y, color, width, shadow };
-    if (tool === "text") { o.size = fontSize; o.tstyle = tstyle; o.text = ""; objs.push(o); selected = o.id; editText(o); return; }
+    if (tool === "text") { Object.assign(o, tfmt); o.size = fontSize; o.tstyle = tstyle; o.text = ""; o.auto = true; o.tw = defaultTextWidth(o); autoColor(o); objs.push(o); selected = o.id; editText(o); return; }
     if (tool === "counter") { o.size = fontSize; o.n = Math.max(0, ...objs.filter((q) => q.kind === "counter").map((q) => q.n ?? 0)) + 1; objs.push(o); selected = o.id; drag = { t: "move", id: o.id, lx: x, ly: y, moved: true }; render(); return; }
     if (tool === "redact") o.redact = redact;
     if (tool === "arrow") o.inverse = inverse;
@@ -444,20 +626,22 @@ export async function mount(root: HTMLElement) {
       }
     } else if (drag.t === "move" && o) {
       if (!drag.moved) { snapshot(); drag.moved = true; }
-      const dx = x - drag.lx, dy = y - drag.ly;
-      o.x1 += dx; o.y1 += dy; o.x2 += dx; o.y2 += dy;
-      if (o.pts) o.pts = o.pts.map(([px, py]) => [px + dx, py + dy]);
+      translate(o, x - drag.lx, y - drag.ly);
+      autoColor(o);
       drag.lx = x; drag.ly = y;
     } else if (drag.t === "handle" && o) {
       if (!drag.moved) { snapshot(); drag.moved = true; }
-      if (isLine(o.kind)) { if (drag.i === 0) { o.x1 = x; o.y1 = y; } else { o.x2 = x; o.y2 = y; } }
-      else {
-        const r = norm(o);
-        const c: [number, number][] = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
-        const opp = c[(drag.i + 2) % 4];
-        o.x1 = opp[0]; o.y1 = opp[1]; o.x2 = x; o.y2 = y;
-        drag.i = [[0, 1], [3, 2]][o.y2 < o.y1 ? 0 : 1][o.x2 < o.x1 ? 0 : 1];
-      }
+      if (drag.i === 0) { o.x1 = x; o.y1 = y; } else { o.x2 = x; o.y2 = y; }
+    } else if (drag.t === "scale" && o) {
+      if (!drag.moved) { snapshot(); drag.moved = true; }
+      resizeFrom(o, drag.orig, drag.box, drag.i, [x, y], e.shiftKey);
+    } else if (drag.t === "rotate" && o) {
+      if (!drag.moved) { snapshot(); drag.moved = true; }
+      let a = Math.atan2(y - drag.c[1], x - drag.c[0]) + Math.PI / 2;
+      const right = Math.PI / 2, step = Math.PI / 12; // Shift: de 15 em 15 graus; perto do reto, encaixa
+      if (e.shiftKey) a = Math.round(a / step) * step;
+      else if (Math.abs(Math.round(a / right) * right - a) < 0.05) a = Math.round(a / right) * right;
+      o.rot = ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     } else if (drag.t === "crop") {
       const x1 = Math.max(0, Math.min(drag.sx, x)), y1 = Math.max(0, Math.min(drag.sy, y));
       const x2 = Math.min(base.width, Math.max(drag.sx, x)), y2 = Math.min(base.height, Math.max(drag.sy, y));
@@ -467,12 +651,76 @@ export async function mount(root: HTMLElement) {
     render();
   });
 
+  /**
+   * Redimensiona pelo canto i (0-3) ou pela lateral do texto (4/5), a partir do estado do início do arrasto.
+   * O canto oposto fica parado na tela, mesmo com o objeto girado.
+   */
+  function resizeFrom(o: Obj, src: Obj, b: Box, i: number, p: Pt, shift: boolean) {
+    const a = src.rot ?? 0, c0: Pt = [b.x + b.w / 2, b.y + b.h / 2];
+    const lp = rotPt(p, c0, -a); // ponteiro no referencial do objeto
+    let anchor: Pt;
+    let sx = 1, sy = 1;
+    Object.assign(o, structuredClone(src));
+    if (i === 4 || i === 5) {
+      const m = 6 * dpr(), minW = (src.size ?? 28) * dpr() * 1.5, tw = src.tw ?? defaultTextWidth(src);
+      if (i === 5) { o.tw = Math.max(minW, lp[0] - m - src.x1); anchor = [b.x, b.y]; }
+      else { const right = src.x1 + tw, nx = Math.min(lp[0] + m, right - minW); o.x1 = o.x2 = nx; o.tw = right - nx; anchor = [b.x + b.w, b.y]; }
+    } else {
+      const cs = boxCorners(b), corner = cs[i], opp = cs[(i + 2) % 4];
+      anchor = opp;
+      const ux = corner[0] - opp[0] || 1, uy = corner[1] - opp[1] || 1;
+      sx = (lp[0] - opp[0]) / ux; sy = (lp[1] - opp[1]) / uy;
+      // texto, número e desenho livre mantêm a proporção (nas outras formas, Shift trava)
+      if (shift || o.kind === "text" || o.kind === "counter" || isPath(o.kind)) {
+        const k = Math.max(0.05, ((lp[0] - opp[0]) * ux + (lp[1] - opp[1]) * uy) / (ux * ux + uy * uy));
+        sx = sy = k;
+      }
+      if (Math.abs(sx) < 0.01) sx = 0.01;
+      if (Math.abs(sy) < 0.01) sy = 0.01;
+      const fx = (x: number) => opp[0] + (x - opp[0]) * sx, fy = (y: number) => opp[1] + (y - opp[1]) * sy;
+      o.x1 = fx(src.x1); o.y1 = fy(src.y1); o.x2 = fx(src.x2); o.y2 = fy(src.y2);
+      if (src.pts) o.pts = src.pts.map(([x, y]) => [fx(x), fy(y)]);
+      if (o.kind === "text") { o.size = Math.max(6, (src.size ?? 28) * sx); o.tw = (src.tw ?? defaultTextWidth(src)) * sx; }
+      if (o.kind === "counter") o.size = Math.max(6, (src.size ?? 28) * sx);
+    }
+    // Prende o âncora no lugar: compensa a rotação em volta do centro novo e a folga fixa da caixa do texto.
+    const before = rotPt(anchor, c0, a);
+    const nb = boxOf(o), c1: Pt = [nb.x + nb.w / 2, nb.y + nb.h / 2];
+    const left = (anchor[0] === b.x) === (sx >= 0), top = (anchor[1] === b.y) === (sy >= 0);
+    const after = rotPt([left ? nb.x : nb.x + nb.w, top ? nb.y : nb.y + nb.h], c1, a);
+    translate(o, before[0] - after[0], before[1] - after[1]);
+    autoColor(o);
+  }
+
+  // cursor conforme o que está embaixo do ponteiro
+  cv.addEventListener("mousemove", (e) => {
+    if (drag) return;
+    const [x, y] = pt(e);
+    const s = sel();
+    const hd = s && !s.hidden ? handleAt(s, x, y) : null;
+    let cur = tool === "select" || tool === "background" ? "default" : "crosshair";
+    if (hd && s) {
+      if (isLine(s.kind)) cur = "move";
+      else if (hd.i === 6) cur = "grab";
+      else if (hd.i === 4 || hd.i === 5) cur = "ew-resize";
+      else {
+        const ang = ((((s.rot ?? 0) * 180) / Math.PI + (hd.i % 2 === 0 ? 45 : 135)) % 180 + 180) % 180;
+        cur = ang < 22.5 || ang >= 157.5 ? "ew-resize" : ang < 67.5 ? "nwse-resize" : ang < 112.5 ? "ns-resize" : "nesw-resize";
+      }
+    } else if ((tool === "select" || tool === "background") && hit(x, y)) cur = "move";
+    cv.style.cursor = cur;
+  });
+
   addEventListener("mouseup", () => {
-    if (drag?.t === "create") {
+    // Sem arrasto ativo não mexe nas barras: recriar os botões aqui engolia o click das ferramentas.
+    if (!drag) return;
+    if (drag.t === "create") {
       const o = objs.find((q) => q.id === (drag as { id: number }).id);
       if (o) {
         const small = isPath(o.kind) ? (o.pts?.length ?? 0) < 2 : Math.hypot(o.x2 - o.x1, o.y2 - o.y1) < 3;
         if (small) { objs = objs.filter((q) => q !== o); selected = null; undo.pop(); }
+        // desenho livre não fica selecionado: a moldura só aparece ao clicar nele com a seta
+        else if (isPath(o.kind)) selected = null;
       }
     }
     drag = null;
@@ -483,39 +731,62 @@ export async function mount(root: HTMLElement) {
   // ---------------- texto ----------------
   let editor: HTMLTextAreaElement | null = null;
   let editing: Obj | null = null;
+  /** Posiciona e estiliza o campo de edição igual ao texto desenhado (fonte, alinhamento, rotação…). */
+  function styleEditor() {
+    if (!editor || !editing) return;
+    const o = editing, ta = editor, box = ta.parentElement as HTMLElement;
+    const r = cv.getBoundingClientRect();
+    const k = r.width / cv.width;
+    o.tw ??= defaultTextWidth(o);
+    const f = fmt(o);
+    const size = (o.size ?? 28) * dpr() * k;
+    // a moldura tem 5px de folga + 1.5px de borda; o texto fica exatamente em (x1, y1)
+    Object.assign(box.style, {
+      left: `${r.left + (o.x1 + pad()) * k - 6.5}px`, top: `${r.top + (o.y1 + pad()) * k - 6.5}px`,
+      background: o.tstyle === "box" ? o.color : "transparent",
+      transform: o.rot ? `rotate(${o.rot}rad)` : "",
+    });
+    Object.assign(ta.style, {
+      font: fontCSS(o, size), lineHeight: `${size * 1.25}px`,
+      width: `${o.tw * k}px`, textAlign: f.align,
+      textDecoration: f.underline ? "underline" : "none",
+      textTransform: f.tcase === "upper" ? "uppercase" : f.tcase === "lower" ? "lowercase" : "none",
+      color: o.tstyle === "box" ? contrast(o.color) : o.tstyle === "outline" ? "#fff" : o.color,
+      webkitTextStroke: o.tstyle === "outline" ? `${Math.max(1, size / 18)}px ${o.color}` : "",
+    });
+    ta.style.height = "0px";
+    ta.style.height = `${ta.scrollHeight}px`;
+  }
   function editText(o: Obj) {
     editing = o;
     selected = o.id;
-    const r = cv.getBoundingClientRect();
-    const k = r.width / cv.width;
-    const ta = h("textarea.textedit", { value: o.text ?? "", placeholder: "Texto" });
-    Object.assign(ta.style, {
-      left: `${r.left + (o.x1 + pad()) * k}px`, top: `${r.top + (o.y1 + pad()) * k}px`,
-      font: `600 ${(o.size ?? 28) * dpr() * k}px "Segoe UI Variable Display","Segoe UI",sans-serif`,
-      color: o.tstyle === "box" ? contrast(o.color) : o.color,
-      background: o.tstyle === "box" ? o.color : "rgba(255,255,255,.85)",
-    });
-    const grow = () => { ta.style.height = "auto"; ta.style.height = `${ta.scrollHeight}px`; ta.style.width = `${Math.max(160, ta.scrollWidth + 20)}px`; };
-    ta.addEventListener("input", grow);
+    const ta = h("textarea.textedit", { value: o.text ?? "", placeholder: "Texto", rows: 1 });
+    ta.spellcheck = false;
+    const box = h("div.textwrap", {}, ta, h("span.tdot.tl"), h("span.tdot.tr"), h("span.tdot.br"), h("span.tdot.bl"));
+    ta.addEventListener("input", () => { styleEditor(); refreshLayers(); });
     ta.addEventListener("keydown", (e) => {
       e.stopPropagation();
+      const k = e.key.toLowerCase();
+      if (e.ctrlKey && (k === "b" || k === "i" || k === "u")) { e.preventDefault(); toggleFmt(k); return; }
       if ((e.key === "Enter" && !e.shiftKey) || e.key === "Escape") { e.preventDefault(); commitText(); }
     });
     ta.addEventListener("blur", () => commitText());
     o.text = "";
-    document.body.append(ta);
+    document.body.append(box);
     editor = ta;
-    requestAnimationFrame(() => { grow(); ta.focus(); });
-    render();
+    styleEditor();
+    requestAnimationFrame(() => { styleEditor(); ta.focus(); });
+    refreshProps(); refreshLayers(); render();
   }
   function commitText() {
     if (!editor || !editing) return;
     const text = editor.value;
     const o = editing;
-    editor.remove(); editor = null; editing = null;
-    if (!text.trim()) { objs = objs.filter((q) => q !== o); selected = null; }
-    else { o.text = text; dirty = true; }
-    refreshBars(); render();
+    (editor.parentElement ?? editor).remove(); editor = null; editing = null;
+    if (!text.trim()) { objs = objs.filter((q) => q !== o); selected = null; refreshProps(); }
+    else { o.text = text; autoColor(o); dirty = true; }
+    // Não recria ferramentas nem opções aqui: o clique que tirou o foco ainda vai chegar no botão.
+    refreshLayers(); render();
   }
 
   // ---------------- crop ----------------
@@ -557,10 +828,12 @@ export async function mount(root: HTMLElement) {
   stage.addEventListener("wheel", (e) => { if (e.ctrlKey) { e.preventDefault(); setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); } }, { passive: false });
 
   // ---------------- toolbar ----------------
+  let lastShape: Tool = "arrow";
   function selectTool(t: Tool) {
     commitText();
     if (t === "background") bg.on = tool === "background" ? !bg.on : true;
     tool = t;
+    if (SHAPES.includes(t)) lastShape = t;
     if (t !== "crop") crop = null;
     refreshBars(); render();
   }
@@ -585,13 +858,46 @@ export async function mount(root: HTMLElement) {
 
   function applyToSel(fn: (o: Obj) => void) {
     const s = sel();
-    if (s) { snapshot(); fn(s); render(); }
+    if (s) { snapshot(); fn(s); if (s === editing) styleEditor(); render(); }
+  }
+
+  /** Formatação do texto: vale para o selecionado e vira o padrão dos próximos. */
+  function setFmt(patch: Partial<TextFmt>) {
+    Object.assign(tfmt, patch);
+    localStorage.setItem("cs.tfmt", JSON.stringify(tfmt));
+    applyToSel((o) => { if (o.kind === "text") { Object.assign(o, patch); autoColor(o); } });
+    refreshProps();
+  }
+  function toggleFmt(k: "b" | "i" | "u") {
+    const s = sel(), f = s?.kind === "text" ? fmt(s) : tfmt;
+    setFmt(k === "b" ? { bold: !f.bold } : k === "i" ? { italic: !f.italic } : { underline: !f.underline });
+  }
+  function textControls(): Node[] {
+    const s = sel(), f = s?.kind === "text" ? fmt(s) : tfmt;
+    const fam = h("select.fam", { title: "Fonte", onchange: (e: Event) => setFmt({ family: (e.target as HTMLSelectElement).value as Family }) },
+      ...(Object.entries(FAMILIES) as [Family, [string, string]][]).map(([v, [label, css]]) =>
+        h("option", { value: v, selected: v === f.family, style: { fontFamily: css } }, label)));
+    const tog = (name: string, title: string, on: boolean, k: "b" | "i" | "u") =>
+      h("button", { className: `icon-btn tb ${on ? "on" : ""}`, title, onclick: () => toggleFmt(k) }, icon(name, 15));
+    const iseg = (opts: [string, string, string][], value: string, put: (v: string) => void) => {
+      const el = h("div.seg.iseg");
+      for (const [v, ic, title] of opts) el.append(h("button", { className: v === value ? "on" : "", title, onclick: () => put(v) }, icon(ic, 15)));
+      return el;
+    };
+    return [
+      fam,
+      h("div.tgroup", {},
+        tog("bold", "Negrito (Ctrl+B)", f.bold, "b"),
+        tog("italic", "Itálico (Ctrl+I)", f.italic, "i"),
+        tog("underline", "Sublinhado (Ctrl+U)", f.underline, "u")),
+      iseg([["none", "casenone", "Como digitado"], ["upper", "caseupper", "MAIÚSCULAS"], ["lower", "caselower", "minúsculas"]], f.tcase, (v) => setFmt({ tcase: v as TCase })),
+      iseg([["left", "alignleft", "Alinhar à esquerda"], ["center", "aligncenter", "Centralizar"], ["right", "alignright", "Alinhar à direita"], ["justify", "alignjustify", "Justificar"]], f.align, (v) => setFmt({ align: v as Align })),
+    ];
   }
 
   function refreshProps() {
-    const t = TOOLS.find((x) => x.id === tool)!;
     const k = effKind();
-    const parts: (Node | null)[] = [h("span.tname", {}, icon(t.icon, 14), t.title)];
+    const parts: (Node | null)[] = [];
     if (tool === "background") {
       parts.push(
         h("label.switch", {}, h("input", { type: "checkbox", checked: bg.on, onchange: (e: Event) => { bg.on = (e.target as HTMLInputElement).checked; refreshBars(); render(); } }), h("span")),
@@ -616,17 +922,17 @@ export async function mount(root: HTMLElement) {
       if (k !== "redact" && k !== "spotlight") parts.push(colorWell());
       if (!["text", "counter", "redact", "spotlight", "filled"].includes(k)) parts.push(widthPicker());
       if (k === "text" || k === "counter") parts.push(fontStepper());
-      if (k === "text") parts.push(seg([["plain", "Simples"], ["outline", "Contorno"], ["box", "Caixa"]], tstyle, (v) => { tstyle = v as TextStyle; applyToSel((o) => (o.tstyle = tstyle)); }));
+      if (k === "text") parts.push(...textControls());
+      if (k === "text") parts.push(seg([["plain", "Simples"], ["outline", "Contorno"], ["box", "Caixa"]], tstyle, (v) => { tstyle = v as TextStyle; applyToSel((o) => { o.tstyle = tstyle; autoColor(o); }); }));
       if (k === "redact") parts.push(seg([["pixel", "Pixelizar"], ["blur", "Desfocar"], ["black", "Tarja preta"]], redact, (v) => { redact = v as Redact; applyToSel((o) => (o.redact = redact)); }));
       if (k === "arrow") parts.push(h("button", { className: `pill ${inverse ? "on" : ""}`, onclick: () => { inverse = !inverse; applyToSel((o) => (o.inverse = inverse)); refreshProps(); } }, icon("swap", 14), "Inverter"));
       if (!["redact", "spotlight", "highlighter"].includes(k)) parts.push(h("button", {
         className: `pill ${shadow ? "on" : ""}`,
         onclick: () => { shadow = !shadow; localStorage.setItem("cs.shadow", shadow ? "1" : "0"); applyToSel((o) => (o.shadow = shadow)); refreshProps(); },
-      }, icon("shadow", 14), "Sombra"));
+      }, icon("shadow", 14), k === "text" ? null : "Sombra"));
       if (k === "spotlight") parts.push(h("span.muted", {}, "Arraste para destacar uma área; o resto escurece"));
     }
-    parts.push(h("div.spacer"));
-    if (selected !== null) parts.push(
+    if (selected !== null) parts.push(h("span.sep"),
       iconButton("duplicate", "Duplicar (Ctrl+D)", duplicate),
       iconButton("trash", "Apagar (Delete)", del),
     );
@@ -652,7 +958,7 @@ export async function mount(root: HTMLElement) {
     };
     return b;
   }
-  function setColor(c: string) { color = c; localStorage.setItem("cs.color", c); applyToSel((o) => (o.color = c)); refreshProps(); }
+  function setColor(c: string) { color = c; localStorage.setItem("cs.color", c); applyToSel((o) => { o.color = c; o.auto = false; }); refreshProps(); }
 
   function widthPicker() {
     const b = h("button.well", { title: "Espessura" }, h("span.line", { style: { height: `${Math.max(1.5, Math.min(width, 10))}px` } }), h("span.muted", {}, String(width)), h("span.chev", {}, "▾"));
@@ -666,11 +972,107 @@ export async function mount(root: HTMLElement) {
   }
 
   function fontStepper() {
-    const step = (d: number) => { fontSize = Math.min(120, Math.max(10, fontSize + d)); applyToSel((o) => (o.size = fontSize)); refreshProps(); };
-    return h("div.stepper", {}, h("button", { onclick: () => step(-2) }, icon("minus", 12)), h("span", {}, String(fontSize)), h("button", { onclick: () => step(2) }, icon("plus", 12)));
+    const s = sel();
+    const cur = s && (s.kind === "text" || s.kind === "counter") ? Math.round(s.size ?? fontSize) : fontSize;
+    const step = (d: number) => { fontSize = Math.min(200, Math.max(6, cur + d)); applyToSel((o) => { o.size = fontSize; autoColor(o); }); refreshProps(); };
+    return h("div.stepper", { title: "Tamanho" }, h("button", { onclick: () => step(-2) }, icon("minus", 12)), h("span", {}, String(cur)), h("button", { onclick: () => step(2) }, icon("plus", 12)));
   }
 
-  function refreshBars() { refreshTools(); refreshProps(); }
+  function refreshBars() { refreshTools(); refreshProps(); refreshLayers(); }
+
+  // ---------------- camadas ----------------
+  function setLayers(v: boolean) {
+    layersOpen = v;
+    localStorage.setItem("cs.layers", v ? "1" : "0");
+    layersPanel.classList.toggle("open", v);
+    layersBtn.classList.toggle("active", v);
+  }
+  layersPanel.addEventListener("transitionend", (e) => { if (e.propertyName === "width") fitIfOverflow(); });
+  const layerName = (o: Obj) => {
+    if (o.kind === "text") {
+      const t = (o === editing ? editor?.value : o.text)?.trim().replace(/\s+/g, " ");
+      return t || "Texto";
+    }
+    if (o.kind === "counter") return `Número ${o.n}`;
+    return TOOLS.find((t) => t.id === o.kind)?.title ?? o.kind;
+  };
+  function selectFromLayer(o: Obj) {
+    commitText();
+    selected = o.id;
+    if (tool !== "select") tool = "select";
+    // só troca a marcação: recriar a lista aqui quebraria o duplo clique
+    layersList.querySelectorAll<HTMLElement>(".lrow[data-id]").forEach((el) => el.classList.toggle("on", el.dataset.id === String(o.id)));
+    refreshTools(); refreshProps(); render();
+  }
+  // arrastar para reordenar (mouse; o arrastar do HTML não funciona bem dentro do WebView)
+  let ldrag: { id: number; y0: number; on: boolean; target: { id: number; above: boolean } | null } | null = null;
+  let ldragged = false;
+  const clearMarks = () => layersList.querySelectorAll(".above,.below,.dragging").forEach((el) => el.classList.remove("above", "below", "dragging"));
+  addEventListener("mousemove", (e) => {
+    if (!ldrag) return;
+    if (!ldrag.on) {
+      if (Math.abs(e.clientY - ldrag.y0) < 4) return;
+      ldrag.on = true;
+      layersList.querySelector(`.lrow[data-id="${ldrag.id}"]`)?.classList.add("dragging");
+    }
+    clearMarks();
+    layersList.querySelector(`.lrow[data-id="${ldrag.id}"]`)?.classList.add("dragging");
+    const row = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>(".lrow[data-id]");
+    if (!row || row.dataset.id === String(ldrag.id)) { ldrag.target = null; return; }
+    const r = row.getBoundingClientRect(), above = e.clientY < r.top + r.height / 2;
+    row.classList.add(above ? "above" : "below");
+    ldrag.target = { id: Number(row.dataset.id), above };
+  });
+  addEventListener("mouseup", () => {
+    if (!ldrag) return;
+    const d = ldrag;
+    ldrag = null;
+    clearMarks();
+    if (!d.on || !d.target) return;
+    ldragged = true;
+    const src = objs.find((q) => q.id === d.id), dst = objs.find((q) => q.id === d.target!.id);
+    if (!src || !dst) return;
+    snapshot();
+    // a lista mostra de cima (frente) para baixo (fundo): reordena nessa ordem e inverte de volta
+    const disp = [...objs].reverse().filter((q) => q !== src);
+    disp.splice(disp.indexOf(dst) + (d.target.above ? 0 : 1), 0, src);
+    objs = disp.reverse();
+    refreshBars(); render();
+  });
+  function refreshLayers() {
+    const rows: Node[] = [...objs].reverse().map((o) => {
+      const t = TOOLS.find((x) => x.id === o.kind);
+      const row = h("div", { className: `lrow ${o.id === selected ? "on" : ""} ${o.hidden ? "hid" : ""}` },
+        h("span.lgrip", { title: "Arraste para mudar a ordem" }, icon("grip", 13)),
+        h("span.lic", {}, icon(t?.icon ?? "rect", 14)),
+        h("span.lname", { title: layerName(o) }, layerName(o)),
+        h("button", {
+          className: "lbtn ldel", title: "Apagar",
+          onclick: (e: MouseEvent) => { e.stopPropagation(); snapshot(); objs = objs.filter((q) => q !== o); if (selected === o.id) selected = null; refreshBars(); render(); },
+        }, icon("trash", 14)),
+        h("button", {
+          className: "lbtn leye", title: o.hidden ? "Mostrar" : "Ocultar",
+          onclick: (e: MouseEvent) => { e.stopPropagation(); snapshot(); o.hidden = !o.hidden; if (o.hidden && selected === o.id) selected = null; refreshBars(); render(); },
+        }, icon(o.hidden ? "eyeoff" : "eye", 15)),
+      );
+      row.dataset.id = String(o.id);
+      row.addEventListener("mousedown", (e) => {
+        if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+        e.preventDefault();
+        ldrag = { id: o.id, y0: e.clientY, on: false, target: null };
+      });
+      row.addEventListener("click", (e) => {
+        if ((e.target as HTMLElement).closest("button")) return;
+        if (ldragged) { ldragged = false; return; }
+        selectFromLayer(o);
+      });
+      row.addEventListener("dblclick", () => { if (o.kind === "text" && !o.hidden) editText(o); });
+      return row;
+    });
+    if (!objs.length) rows.push(h("div.lempty", {}, "O que você adicionar na imagem aparece aqui."));
+    rows.push(h("div.lrow.base", {}, h("span.lgrip"), h("span.lic", {}, icon("background", 14)), h("span.lname", {}, "Imagem"), h("span.lbtn", { title: "Bloqueada" }, icon("lock", 13))));
+    layersList.replaceChildren(...rows);
+  }
 
   function del() { if (selected === null) return; snapshot(); objs = objs.filter((o) => o.id !== selected); selected = null; refreshBars(); render(); }
   function duplicate() {
@@ -691,19 +1093,29 @@ export async function mount(root: HTMLElement) {
     toast(mode === "copy" ? "Imagem copiada" : `Salvo em ${path?.split(/[\\/]/).slice(-2, -1)[0] ?? "pasta de exportação"}`);
   }
   /** Ctrl+C / Ctrl+S: copia ou salva com as edições e fecha o editor (configurável). */
+  let exporting = false;
   async function exportAndClose(mode: "copy" | "save") {
-    const data = dataURL();
-    if (mode === "copy") {
-      // atualiza o histórico com a versão editada, para o Acesso Rápido/Histórico baterem
-      if (dirty) await invoke("editor_save", { id, data, mode: "replace" });
-      await invoke("editor_save", { id, data, mode: "copy" });
-    } else {
-      await invoke("editor_save", { id, data, mode: "save" });
+    if (exporting) return;
+    exporting = true;
+    try {
+      const data = dataURL();
+      const close = (await invoke<Settings>("get_settings")).editor_close_after_export;
+      // Fecha na hora para o usuário; a cópia/gravação termina com a janela já oculta.
+      if (close) await win.hide();
+      try {
+        // "copy" com replace: atualiza o histórico com a versão editada (Acesso Rápido/Histórico batem)
+        await invoke("editor_save", mode === "copy" ? { id, data, mode, replace: dirty } : { id, data, mode });
+      } catch (err) {
+        if (close) await invoke("show_focused");
+        toast(`Falha: ${err}`);
+        return;
+      }
+      dirty = false;
+      if (close) await win.destroy();
+      else toast(mode === "copy" ? "Imagem copiada" : "Imagem salva");
+    } finally {
+      exporting = false;
     }
-    dirty = false;
-    const s = await invoke<Settings>("get_settings");
-    if (s.editor_close_after_export) await win.close();
-    else toast(mode === "copy" ? "Imagem copiada" : "Imagem salva");
   }
   async function saveAs() {
     const target = await saveDialog({ defaultPath: "CodeShot.png", filters: [{ name: "PNG", extensions: ["png"] }, { name: "JPEG", extensions: ["jpg"] }] });
@@ -733,6 +1145,7 @@ export async function mount(root: HTMLElement) {
       else if (k === "c") { if (getSelection()?.toString()) return; e.preventDefault(); exportAndClose("copy"); }
       else if (k === "s") { e.preventDefault(); e.shiftKey ? saveAs() : exportAndClose("save"); }
       else if (k === "d") { e.preventDefault(); duplicate(); }
+      else if ((k === "b" || k === "i" || k === "u") && sel()?.kind === "text") { e.preventDefault(); toggleFmt(k); }
       else if (k === "=" || k === "+") { e.preventDefault(); setZoom(zoom * 1.25); }
       else if (k === "-") { e.preventDefault(); setZoom(zoom / 1.25); }
       else if (k === "0") { e.preventDefault(); setZoom(1); }
@@ -745,31 +1158,69 @@ export async function mount(root: HTMLElement) {
       e.preventDefault();
       const d = (e.shiftKey ? 10 : 1) * dpr();
       const [dx, dy] = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[e.key] as [number, number];
-      applyToSel((o) => { o.x1 += dx; o.x2 += dx; o.y1 += dy; o.y2 += dy; if (o.pts) o.pts = o.pts.map(([x, y]) => [x + dx, y + dy]); });
+      applyToSel((o) => translate(o, dx, dy));
       return;
     }
+    if (e.altKey) return;
+    if (k === "m") { selectTool(SHAPES.includes(tool) ? SHAPES[(SHAPES.indexOf(tool) + 1) % SHAPES.length] : lastShape); return; }
     const t = TOOLS.find((x) => x.key.toLowerCase() === k);
-    if (t && !e.altKey) selectTool(t.id);
+    if (t) selectTool(t.id);
   });
 
+  // O fechamento do Tauri passa por aqui e termina em destroy() (precisa de core:window:allow-destroy).
   win.onCloseRequested(async (ev) => {
-    if (dirty && !confirm("Fechar sem salvar as alterações?")) ev.preventDefault();
+    if (dirty && !(await ask("Fechar sem salvar as alterações?", { title: "CodeShot", kind: "warning", okLabel: "Fechar", cancelLabel: "Cancelar" }))) ev.preventDefault();
   });
+
+  props.addEventListener("mousedown", (e) => { if (editor && (e.target as HTMLElement).closest("button")) e.preventDefault(); });
 
   refreshBars();
   render();
-  requestAnimationFrame(fit);
+  fit();
+  // Janela pré-carregada: só aparece com a imagem já desenhada e ajustada.
+  await invoke("show_focused");
 }
 
 const CSS = `
 .ed { display: flex; flex-direction: column; height: 100%; }
-.top { display: flex; align-items: center; height: 48px; padding: 0 10px; background: var(--bar); border-bottom: 1px solid var(--line); }
-.top .spacer { flex: 1; display: flex; justify-content: flex-end; gap: 2px; }
-.tools { display: flex; align-items: center; gap: 1px; }
+.top { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 10px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.top .spacer { flex: 1; }
+.sep.tall { height: 26px; margin: 0 2px; }
+.tools { display: flex; align-items: center; gap: 1px; flex: none; }
 .tools .icon-btn { width: 34px; height: 32px; }
-.props { display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 14px; background: var(--bar); border-bottom: 1px solid var(--line); }
-.tname { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 600; font-size: 12px; min-width: 120px; }
-.stage { flex: 1; overflow: auto; background: var(--canvas); display: grid; place-items: center; padding: 40px; }
+.props { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-x: auto; overflow-y: hidden; white-space: nowrap; scrollbar-width: none; }
+.props::-webkit-scrollbar { display: none; }
+.fam { height: 26px; border: 0; border-radius: 8px; background: var(--hover); color: var(--text); font: 600 12px var(--font); padding: 0 6px; cursor: pointer; outline: none; }
+.tgroup { display: inline-flex; gap: 1px; background: var(--hover); border-radius: 8px; padding: 2px; }
+.icon-btn.tb { width: 28px; height: 24px; border-radius: 6px; }
+.icon-btn.tb.on { background: var(--panel); box-shadow: 0 1px 2px rgba(0,0,0,.18); color: var(--accent); }
+.seg.iseg button { width: 30px; padding: 0; display: grid; place-items: center; }
+.layers { flex: none; width: 0; overflow: hidden; background: var(--bar); border-left: 1px solid transparent;
+  transition: width .26s cubic-bezier(.2,.8,.2,1), border-color .26s; }
+.layers.open { width: 252px; border-left-color: var(--line); }
+.lin { width: 252px; height: 100%; display: flex; flex-direction: column; }
+.lhead { display: flex; align-items: center; justify-content: space-between; height: 44px; flex: none; padding: 0 8px 0 14px; font-weight: 600; font-size: 12.5px; border-bottom: 1px solid var(--line); }
+.lhead .icon-btn { width: 28px; height: 28px; }
+.llist { flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.lrow { position: relative; display: flex; align-items: center; gap: 6px; height: 34px; flex: none; padding: 0 4px; border-radius: 7px; font-size: 12.5px; user-select: none; }
+.lrow:hover { background: var(--hover); }
+.lrow.on { background: var(--accent-soft); color: var(--accent); }
+.lrow.hid .lic, .lrow.hid .lname { opacity: .4; }
+.lrow.dragging { opacity: .45; }
+.lrow.above::before, .lrow.below::after { content: ""; position: absolute; left: 6px; right: 6px; height: 2px; border-radius: 2px; background: var(--accent); }
+.lrow.above::before { top: -2px; } .lrow.below::after { bottom: -2px; }
+.lgrip { width: 14px; display: grid; place-items: center; color: var(--muted); opacity: 0; cursor: grab; flex: none; }
+.lrow:hover .lgrip { opacity: 1; }
+.lic { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; background: var(--hover); flex: none; }
+.lname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lbtn { width: 26px; height: 26px; display: grid; place-items: center; flex: none; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.lbtn:hover { background: var(--hover); color: var(--text); }
+.ldel { opacity: 0; } .lrow:hover .ldel { opacity: 1; }
+.lrow.hid .leye { color: var(--text); }
+.lrow.base { color: var(--muted); } .lrow.base:hover { background: transparent; } .lrow.base .lbtn { cursor: default; }
+.lempty { padding: 12px 10px; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.mid { flex: 1; display: flex; min-height: 0; }
+.stage { flex: 1; min-width: 0; overflow: auto; background: var(--canvas); display: grid; place-items: center; padding: 40px; }
 .paper { box-shadow: 0 4px 24px rgba(0,0,0,.28); background:
   conic-gradient(#e9e9ee 25%, #f7f7f9 0 50%, #e9e9ee 0 75%, #f7f7f9 0) 0 0 / 16px 16px; line-height: 0; }
 .cv { display: block; cursor: crosshair; }
@@ -808,6 +1259,11 @@ const CSS = `
 .menu button { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; text-align: left; }
 .menu button:hover { background: var(--hover); }
 .popover:has(.menu) { padding: 6px; }
-.textedit { position: fixed; z-index: 20; border: 1.5px solid var(--accent); border-radius: 4px; padding: 0 4px; resize: none; overflow: hidden; outline: none; min-width: 160px; line-height: 1.25; }
+.textwrap { position: fixed; z-index: 20; display: block; padding: 5px; border: 1.5px solid var(--accent); line-height: 0; }
+.tdot { position: absolute; width: 9px; height: 9px; border-radius: 50%; background: #fff; border: 1.5px solid var(--accent); box-sizing: border-box; pointer-events: none; }
+.tdot.tl { left: -5.25px; top: -5.25px; } .tdot.tr { right: -5.25px; top: -5.25px; } .tdot.br { right: -5.25px; bottom: -5.25px; } .tdot.bl { left: -5.25px; bottom: -5.25px; }
+.textedit { display: block; box-sizing: content-box; margin: 0; padding: 0; border: 0; background: transparent; resize: none; overflow: hidden; outline: none;
+  white-space: pre-wrap; overflow-wrap: anywhere; caret-color: var(--accent); }
+.textedit::placeholder { color: rgba(128,128,128,.6); }
 .etoast { position: fixed; left: 50%; bottom: 66px; transform: translateX(-50%); padding: 8px 16px; border-radius: 99px; background: rgba(20,20,24,.9); color: #fff; font-weight: 600; z-index: 60; }
 `;

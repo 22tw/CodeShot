@@ -59,18 +59,43 @@ pub fn find(app: &AppHandle, id: &str) -> Option<Item> {
     load(app).into_iter().find(|i| i.id == id)
 }
 
+/// PNG com compressão rápida (fdeflate): dezenas de ms numa tela inteira, contra centenas no padrão.
+pub fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
+    use image::{
+        codecs::png::{CompressionType, FilterType, PngEncoder},
+        ExtendedColorType, ImageEncoder,
+    };
+    let mut buf = Vec::with_capacity(img.as_raw().len() / 4);
+    PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, FilterType::Up)
+        .write_image(img.as_raw(), img.width(), img.height(), ExtendedColorType::Rgba8)
+        .map_err(e)?;
+    Ok(buf)
+}
+
+/// Largura e altura lidas do cabeçalho do PNG, sem decodificar.
+pub fn png_size(png: &[u8]) -> Result<(u32, u32), String> {
+    image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png)
+        .into_dimensions()
+        .map_err(e)
+}
+
 pub fn add_image(app: &AppHandle, img: &RgbaImage) -> Result<Item, String> {
+    add_png(app, &encode_png(img)?, img.width(), img.height())
+}
+
+/// Grava um PNG já codificado como novo item.
+pub fn add_png(app: &AppHandle, png: &[u8], width: u32, height: u32) -> Result<Item, String> {
     let _g = LOCK.lock().unwrap();
     let id = new_id();
     let path = dir(app).join(format!("{id}.png"));
-    img.save(&path).map_err(e)?;
+    fs::write(&path, png).map_err(e)?;
     let item = Item {
         id,
         path: path.to_string_lossy().into_owned(),
         kind: "image".into(),
         created: chrono::Local::now().timestamp(),
-        width: img.width(),
-        height: img.height(),
+        width,
+        height,
         exported: None,
     };
     let mut all = load(app);
@@ -103,13 +128,15 @@ pub fn add_file(app: &AppHandle, src: &Path, kind: &str, width: u32, height: u32
     Ok(item)
 }
 
-pub fn replace_image(app: &AppHandle, id: &str, img: &RgbaImage) -> Result<Item, String> {
+/// Troca a imagem de um item por um PNG já codificado (vindo do editor).
+pub fn replace_png(app: &AppHandle, id: &str, png: &[u8]) -> Result<Item, String> {
+    let (width, height) = png_size(png)?;
     let _g = LOCK.lock().unwrap();
     let mut all = load(app);
     let it = all.iter_mut().find(|i| i.id == id).ok_or("item não encontrado")?;
-    img.save(&it.path).map_err(e)?;
-    it.width = img.width();
-    it.height = img.height();
+    fs::write(&it.path, png).map_err(e)?;
+    it.width = width;
+    it.height = height;
     let out = it.clone();
     store(app, &all);
     Ok(out)

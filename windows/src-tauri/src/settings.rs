@@ -178,7 +178,9 @@ pub fn set_settings(app: AppHandle, settings: Settings) -> Result<Vec<String>, S
         let al = app.autolaunch();
         let _ = if settings.autostart { al.enable() } else { al.disable() };
     }
-    Ok(apply_shortcuts(&app))
+    let failed = apply_shortcuts(&app);
+    crate::ui::refresh_menu(&app);
+    Ok(failed)
 }
 
 #[tauri::command]

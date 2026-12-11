@@ -1,11 +1,11 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { h, icon, invoke, params, type Settings } from "../lib";
 
-interface MonitorInfo { index: number; x: number; y: number; width: number; height: number; scale: number; image: string }
+interface MonitorInfo { index: number; x: number; y: number; width: number; height: number; scale: number }
 interface WinRect { title: string; x: number; y: number; width: number; height: number }
 interface Area { monitor: number; x: number; y: number; width: number; height: number }
-interface Info { monitor: MonitorInfo; mode: string; windows: WinRect[]; last: Area | null }
+/** Uma captura. A janela do seletor fica aberta (oculta) entre as capturas. */
+interface Info { session: number; monitor: MonitorInfo; mode: string; windows: WinRect[]; last: Area | null; settings: Settings; focus: boolean }
 type Rect = { x: number; y: number; w: number; h: number };
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 
@@ -25,25 +25,27 @@ const CURSORS: Record<Handle, string> = {
 
 export async function mount(root: HTMLElement) {
   const m = Number(params.get("m") ?? 0);
-  const [info, settings] = await Promise.all([
-    invoke<Info>("selection_info", { monitor: m }),
-    invoke<Settings>("get_settings"),
-  ]);
-  let s = settings;
-  const win = getCurrentWindow();
+  const win = getCurrentWebviewWindow();
   const cv = document.createElement("canvas");
   const hud = h("div.hud-layer");
   root.append(h("style", {}, CSS), cv, hud);
-  Object.assign(document.body.style, { cursor: "crosshair", background: "#000" });
+  // Janela transparente: com o canvas limpo ela some de vez, sem piscar a captura anterior.
+  document.documentElement.style.background = "transparent";
+  Object.assign(document.body.style, { cursor: "crosshair", background: "transparent" });
   Object.assign(cv.style, { position: "fixed", inset: "0", width: "100vw", height: "100vh" });
-
-  const img = new Image();
-  img.src = `${convertFileSrc(info.monitor.image)}?t=${Date.now()}`;
-  await img.decode();
 
   const dpr = () => devicePixelRatio || 1;
   const ctx = cv.getContext("2d")!;
-  let mode = info.mode; // "allinone" vira "video"/"gif" quando o usuário escolhe gravar
+
+  // estado da sessão atual
+  let info = {} as Info;
+  let s = {} as Settings;
+  let frame: ImageBitmap | null = null;
+  let session = -1;
+  let ended = -1;
+  let active = false;
+  let endSeq = 0;
+  let mode = ""; // "allinone" vira "video"/"gif" quando o usuário escolhe gravar
   const adjustable = () => mode === "allinone" || mode === "video" || mode === "gif";
   const toPx = (v: number) => (v * info.monitor.width) / innerWidth;
   const fromPx = (v: number) => (v * innerWidth) / info.monitor.width;
@@ -54,24 +56,70 @@ export async function mount(root: HTMLElement) {
   let drag: { kind: "create" | "move" | "resize"; handle?: Handle; sx: number; sy: number; orig: Rect | null } | null = null;
   let hoverWin: WinRect | null = null;
 
-  // Gravação: começa com a última área usada (ajustável).
-  if ((mode === "video" || mode === "gif") && info.last) {
-    sel = { x: fromPx(info.last.x), y: fromPx(info.last.y), w: fromPx(info.last.width), h: fromPx(info.last.height) };
-  }
-
   const resize = () => {
     cv.width = Math.round(innerWidth * dpr());
     cv.height = Math.round(innerHeight * dpr());
+    if (!active) return;
     draw();
     updateHud();
   };
 
+  // ---------------- sessão ----------------
+  async function start(p: Info) {
+    if (p.session === session) return;
+    session = p.session;
+    endSeq++; // cancela um "esconder" pendente da sessão anterior
+    let buf: ArrayBuffer;
+    try {
+      buf = await invoke<ArrayBuffer>("selection_frame", { monitor: m, session: p.session });
+    } catch {
+      return; // sessão já encerrada
+    }
+    const bmp = await createImageBitmap(new ImageData(new Uint8ClampedArray(buf), p.monitor.width, p.monitor.height));
+    if (session !== p.session || ended === p.session) { bmp.close(); return; }
+    frame?.close();
+    frame = bmp;
+    info = p;
+    s = p.settings;
+    mode = p.mode;
+    cur = { x: -1, y: -1 };
+    ctrl = false;
+    drag = null;
+    hoverWin = null;
+    micList = null;
+    sel = null;
+    // Gravação: começa com a última área usada (ajustável).
+    if ((mode === "video" || mode === "gif") && p.last) {
+      sel = { x: fromPx(p.last.x), y: fromPx(p.last.y), w: fromPx(p.last.width), h: fromPx(p.last.height) };
+    }
+    cv.style.cursor = "crosshair";
+    active = true;
+    resize();
+    await invoke("selector_show", { focus: p.focus });
+  }
+
+  /** Limpa a tela, espera o quadro limpo ser exibido e esconde a janela. */
+  async function end(sid = session) {
+    if (sid !== session) return;
+    ended = sid;
+    active = false;
+    drag = null;
+    sel = null;
+    hud.replaceChildren();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    const my = ++endSeq;
+    await frames();
+    if (my === endSeq && !active) invoke("selector_hide");
+  }
+
   // ---------------- desenho ----------------
   function draw() {
+    if (!active || !frame) return;
     const W = cv.width, H = cv.height;
     const k = W / innerWidth;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(img, 0, 0, W, H);
+    ctx.drawImage(frame, 0, 0, W, H);
     let r: Rect | null = sel;
     if (mode === "window" && hoverWin) {
       r = { x: fromPx(hoverWin.x), y: fromPx(hoverWin.y), w: fromPx(hoverWin.width), h: fromPx(hoverWin.height) };
@@ -168,8 +216,8 @@ export async function mount(root: HTMLElement) {
     ctx.roundRect(x, y, size, size, 12 * k);
     ctx.clip();
     ctx.imageSmoothingEnabled = false;
-    const fx = img.naturalWidth / info.monitor.width;
-    ctx.drawImage(img, sx * fx, sy * fx, src * fx, src * fx, x, y, size, size);
+    const fx = frame!.width / info.monitor.width;
+    ctx.drawImage(frame!, sx * fx, sy * fx, src * fx, src * fx, x, y, size, size);
     ctx.imageSmoothingEnabled = true;
     ctx.strokeStyle = "rgba(255,80,80,0.9)";
     ctx.lineWidth = 1.5 * k;
@@ -288,13 +336,14 @@ export async function mount(root: HTMLElement) {
   }
 
   function update() {
+    if (!active) return;
     requestAnimationFrame(draw);
     updateHud();
   }
 
   // ---------------- ações ----------------
   async function finish(action?: string, r: Rect | null = sel) {
-    if (!r) return;
+    if (!r || !active) return;
     const area: Area = {
       monitor: info.monitor.index,
       x: Math.max(0, Math.round(toPx(r.x))),
@@ -302,9 +351,14 @@ export async function mount(root: HTMLElement) {
       width: Math.round(toPx(r.w)),
       height: Math.round(toPx(r.h)),
     };
+    void end();
     await invoke("finish_selection", { area, action: action ?? null });
   }
-  const cancel = () => invoke("cancel_selection");
+  const cancel = () => {
+    if (!active) return;
+    void end();
+    invoke("cancel_selection");
+  };
 
   function windowAt(x: number, y: number) {
     const px = toPx(x), py = toPx(y);
@@ -317,6 +371,7 @@ export async function mount(root: HTMLElement) {
   };
 
   cv.addEventListener("mousemove", (e) => {
+    if (!active) return;
     cur = { x: e.clientX, y: e.clientY };
     ctrl = e.ctrlKey;
     if (mode === "window") { hoverWin = windowAt(e.clientX, e.clientY); requestAnimationFrame(draw); return; }
@@ -345,6 +400,7 @@ export async function mount(root: HTMLElement) {
   });
 
   cv.addEventListener("mousedown", (e) => {
+    if (!active) return;
     if (e.button !== 0) { cancel(); return; }
     if (mode === "window") {
       const w = windowAt(e.clientX, e.clientY);
@@ -359,7 +415,7 @@ export async function mount(root: HTMLElement) {
   });
 
   addEventListener("mouseup", () => {
-    if (!drag) return;
+    if (!drag || !active) return;
     const kind = drag.kind, orig = drag.orig;
     drag = null;
     const tiny = !sel || sel.w < 4 || sel.h < 4;
@@ -374,6 +430,7 @@ export async function mount(root: HTMLElement) {
   });
 
   addEventListener("keydown", (e) => {
+    if (!active) return;
     ctrl = e.ctrlKey;
     if (e.key === "Control") { requestAnimationFrame(draw); return; }
     if (e.key === "Escape") { cancel(); return; }
@@ -390,11 +447,24 @@ export async function mount(root: HTMLElement) {
       update();
     }
   });
-  addEventListener("keyup", (e) => { if (e.key === "Control") { ctrl = false; requestAnimationFrame(draw); } });
+  addEventListener("keyup", (e) => { if (active && e.key === "Control") { ctrl = false; requestAnimationFrame(draw); } });
   addEventListener("resize", resize);
-  resize();
-  await win.show();
-  await win.setFocus();
+
+  await win.listen<Info>("select:begin", (e) => { start(e.payload); });
+  await win.listen<number>("select:end", (e) => { end(e.payload); });
+  // Avisa que está pronta; se uma captura já estava esperando por esta janela, começa.
+  const pending = await invoke<Info | null>("selector_ready");
+  if (pending) start(pending);
+}
+
+/** Dois quadros (o segundo garante que o primeiro já foi exibido), com limite se a janela estiver oculta. */
+function frames() {
+  return new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    requestAnimationFrame(() => requestAnimationFrame(finish));
+    setTimeout(finish, 80);
+  });
 }
 
 const CSS = `

@@ -9,6 +9,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case creating(UUID)
         case moving(UUID, CGPoint)
         case handle(UUID, Int)
+        case scaling(UUID, Int, Annotation, CGRect)
+        case rotating(UUID, CGPoint)
         case cropping(CGPoint)
     }
 
@@ -39,7 +41,35 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     func sync() {
         let s = Self.paddedSize(doc)
         if frame.size != s { setFrameSize(s) }
+        if editor != nil { styleEditor() }
         needsDisplay = true
+    }
+
+    // cursor conforme o que está embaixo do ponteiro
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseMoved(with e: NSEvent) {
+        guard editor == nil else { return }
+        let p = docPoint(e)
+        if let s = doc.selected, let h = handle(at: p, of: s) {
+            if s.isLineLike || h == 6 { NSCursor.openHand.set() }
+            else if h == 4 || h == 5 { NSCursor.resizeLeftRight.set() }
+            else { NSCursor.crosshair.set() }
+            return
+        }
+        if [.select, .background].contains(doc.tool), hitObject(p) != nil { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
+    }
+
+    private func handle(at p: CGPoint, of s: Annotation) -> Int? {
+        guard !s.hidden else { return nil }
+        let hs = AnnotationRenderer.handles(s)
+        // girar primeiro: fica fora da caixa e não disputa com os cantos
+        let ordered = s.isLineLike ? hs : hs.filter { $0.i == 6 } + hs.filter { $0.i != 6 }
+        return ordered.first { hypot($0.p.x - p.x, $0.p.y - p.y) <= 8 }?.i
     }
 
     private var origin: CGPoint { CGPoint(x: doc.renderRect.minX - Self.pad, y: doc.renderRect.minY - Self.pad) }
@@ -63,6 +93,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         AnnotationRenderer.draw(doc, ctx: ctx, includeSelection: true)
         if doc.tool == .crop { drawCropOverlay(ctx) }
         ctx.restoreGState()
+        if let tf = editor { AnnotationRenderer.drawCornerBox(tf.frame.insetBy(dx: -2, dy: -2), ctx: ctx) }
     }
 
     private func drawChecker(_ ctx: CGContext, _ r: CGRect) {
@@ -111,9 +142,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         if e.clickCount == 2, let hit = hitObject(p), hit.kind == .text { beginEditing(hit.id); return }
 
         // alças do selecionado têm prioridade em qualquer ferramenta
-        if let sel = doc.selected,
-           let h = AnnotationRenderer.handlePoints(sel).firstIndex(where: { hypot($0.x - p.x, $0.y - p.y) <= 7 }) {
-            drag = .handle(sel.id, h); return
+        if let sel = doc.selected, let h = handle(at: p, of: sel) {
+            if sel.isLineLike { drag = .handle(sel.id, h) }
+            else if h == 6 { drag = .rotating(sel.id, sel.center); NSCursor.closedHand.set() }
+            else { drag = .scaling(sel.id, h, sel, sel.selectionBox) }
+            return
         }
 
         switch doc.tool {
@@ -125,10 +158,14 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case .text:
             if let hit = hitObject(p), hit.kind == .text { beginEditing(hit.id); return }
             doc.pushUndo()
-            let o = Annotation(kind: .text, p1: p, p2: p, color: doc.color, width: doc.lineWidth, shadow: doc.shadow,
+            var o = Annotation(kind: .text, p1: p, p2: p, color: doc.color, width: doc.lineWidth, shadow: doc.shadow,
                                fontSize: doc.fontSize, textStyle: doc.textStyle)
+            o.textWidth = Annotation.defaultTextWidth(fontSize: doc.fontSize, x: p.x, maxX: doc.imageRect.maxX)
+            o.autoColor = true
+            o.format = doc.textFormat
             doc.objects.append(o)
             doc.selectedID = o.id
+            doc.refreshAutoColor(o.id)
             beginEditing(o.id)
         case .counter:
             if let hit = hitObject(p), hit.kind == .counter { doc.selectedID = hit.id; drag = .moving(hit.id, p); return }
@@ -168,7 +205,21 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case .moving(let id, let last):
             if !dragStartedUndo { doc.pushUndo(); dragStartedUndo = true }
             doc.update(id) { $0.offset(p.x - last.x, p.y - last.y) }
+            doc.refreshAutoColor(id)
             drag = .moving(id, p)
+        case .scaling(let id, let idx, let src, let box):
+            if !dragStartedUndo { doc.pushUndo(); dragStartedUndo = true }
+            let o = Annotation.resized(src, box: box, handle: idx, to: p, proportional: e.modifierFlags.contains(.shift))
+            doc.update(id) { $0 = o }
+            doc.refreshAutoColor(id)
+        case .rotating(let id, let c):
+            if !dragStartedUndo { doc.pushUndo(); dragStartedUndo = true }
+            var a = atan2(p.y - c.y, p.x - c.x) + .pi / 2
+            let right = CGFloat.pi / 2, step = CGFloat.pi / 12, tau = CGFloat.pi * 2
+            // Shift: de 15 em 15 graus; perto do reto, encaixa
+            if e.modifierFlags.contains(.shift) { a = (a / step).rounded() * step }
+            else if abs((a / right).rounded() * right - a) < 0.05 { a = (a / right).rounded() * right }
+            doc.update(id) { $0.rotation = (a.truncatingRemainder(dividingBy: tau) + tau).truncatingRemainder(dividingBy: tau) }
         case .handle(let id, let idx):
             if !dragStartedUndo { doc.pushUndo(); dragStartedUndo = true }
             doc.update(id) { o in
@@ -190,7 +241,9 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     override func mouseUp(with e: NSEvent) {
         if case .creating(let id) = drag, let o = doc.objects.first(where: { $0.id == id }) {
             let tooSmall = o.isPath ? o.points.count < 2 : hypot(o.p2.x - o.p1.x, o.p2.y - o.p1.y) < 3
-            if tooSmall { doc.objects.removeAll { $0.id == id }; doc.selectedID = nil }
+            // desenho livre não fica selecionado: a moldura só aparece ao clicar nele com a seta
+            if tooSmall || o.isPath { doc.selectedID = nil }
+            if tooSmall { doc.objects.removeAll { $0.id == id } }
         }
         drag = .none
         sync()
@@ -224,37 +277,73 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
-    private func hitObject(_ p: CGPoint) -> Annotation? { doc.objects.reversed().first { $0.hitTest(p) } }
+    private func hitObject(_ p: CGPoint) -> Annotation? { doc.objects.reversed().first { $0.contains(p) } }
 
     // MARK: Edição de texto
 
     private func beginEditing(_ id: UUID) {
-        guard let o = doc.objects.first(where: { $0.id == id }) else { return }
+        guard var o = doc.objects.first(where: { $0.id == id }) else { return }
+        if o.textWidth <= 0 {
+            o.textWidth = Annotation.defaultTextWidth(fontSize: o.fontSize, x: o.p1.x, maxX: doc.imageRect.maxX)
+            let w = o.textWidth
+            doc.update(id) { $0.textWidth = w }
+        }
         editingID = id
         doc.selectedID = id
-        let tf = NSTextField(string: o.text)
-        tf.font = Annotation.font(o.fontSize)
-        tf.textColor = o.textStyle == .box ? AnnotationRenderer.contrastColor(o.color) : o.color
-        tf.backgroundColor = o.textStyle == .box ? o.color : NSColor.white.withAlphaComponent(0.85)
-        tf.drawsBackground = true
+        let tf = NSTextField(wrappingLabelWithString: o.text)
+        tf.isEditable = true; tf.isSelectable = true
+        tf.cell?.wraps = true; tf.cell?.isScrollable = false
+        tf.usesSingleLineMode = false
+        tf.maximumNumberOfLines = 0
+        tf.lineBreakMode = .byWordWrapping
+        tf.font = Annotation.font(o.fontSize, o.format)
+        tf.alignment = o.format.align.ns
+        tf.textColor = o.textStyle == .box ? AnnotationRenderer.contrastColor(o.color) : o.textStyle == .outline ? .white : o.color
+        tf.backgroundColor = o.textStyle == .box ? o.color : .clear
+        tf.drawsBackground = o.textStyle == .box
         tf.isBordered = false
         tf.focusRingType = .none
         tf.delegate = self
         tf.placeholderString = "Texto"
-        let size = o.textSize()
-        tf.frame = CGRect(x: o.p1.x - origin.x, y: o.p1.y - origin.y, width: max(160, size.width + 40), height: size.height + 6)
+        // largura fixa: o campo só cresce para baixo, quebrando linha (o "2" compensa a margem interna do campo)
+        tf.preferredMaxLayoutWidth = o.wrapWidth
+        tf.frame = CGRect(x: o.p1.x - origin.x - 2, y: o.p1.y - origin.y, width: o.wrapWidth + 4, height: o.textSize().height)
         addSubview(tf)
         window?.makeFirstResponder(tf)
         editor = tf
         doc.update(id) { $0.text = "" } // oculta o desenho enquanto edita
         if !o.text.isEmpty { tf.stringValue = o.text }
+        styleEditor()
         needsDisplay = true
     }
 
+    /// Aplica a formatação atual ao campo de edição (fonte, alinhamento, sublinhado, cor, largura).
+    private func styleEditor() {
+        guard let tf = editor, let id = editingID, var o = doc.objects.first(where: { $0.id == id }) else { return }
+        let font = Annotation.font(o.fontSize, o.format)
+        let color = o.textStyle == .box ? AnnotationRenderer.contrastColor(o.color) : o.textStyle == .outline ? .white : o.color
+        tf.font = font
+        tf.alignment = o.format.align.ns
+        tf.textColor = color
+        tf.backgroundColor = o.textStyle == .box ? o.color : .clear
+        tf.drawsBackground = o.textStyle == .box
+        if let tv = tf.currentEditor() as? NSTextView {
+            var a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            if o.format.underline { a[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            tv.typingAttributes = a
+            if !tv.hasMarkedText(), let ts = tv.textStorage { ts.setAttributes(a, range: NSRange(location: 0, length: ts.length)) }
+            tv.alignment = o.format.align.ns
+        }
+        o.text = tf.stringValue
+        tf.preferredMaxLayoutWidth = o.wrapWidth
+        tf.frame = CGRect(x: o.p1.x - origin.x - 2, y: o.p1.y - origin.y, width: o.wrapWidth + 4, height: o.textSize().height)
+    }
+
     func controlTextDidChange(_ obj: Notification) {
-        guard let tf = editor else { return }
-        let s = (tf.stringValue as NSString).size(withAttributes: [.font: tf.font!])
-        tf.setFrameSize(CGSize(width: max(160, s.width + 40), height: max(tf.frame.height, s.height + 6)))
+        guard let tf = editor, let id = editingID, let o = doc.objects.first(where: { $0.id == id }) else { return }
+        var probe = o; probe.text = tf.stringValue
+        tf.setFrameSize(CGSize(width: tf.frame.width, height: probe.textSize().height))
+        needsDisplay = true
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
@@ -277,6 +366,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             doc.selectedID = nil
         } else {
             doc.update(id) { $0.text = text }
+            doc.refreshAutoColor(id)
             doc.dirty = true
         }
         window?.makeFirstResponder(self)
@@ -297,6 +387,12 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             case "c" where !flags.contains(.shift): onCommand("copyClose"); return
             case "s": onCommand(flags.contains(.shift) ? "saveAs" : "saveClose"); return
             case "d": doc.duplicateSelected(); sync(); return
+            case "b", "i", "u" where doc.selected?.kind == .text:
+                let f = doc.selected?.format ?? doc.textFormat
+                doc.setTextFormat { t in
+                    if chars == "b" { t.bold = !f.bold } else if chars == "i" { t.italic = !f.italic } else { t.underline = !f.underline }
+                }
+                sync(); return
             case "=", "+": onCommand("zoomIn"); return
             case "-": onCommand("zoomOut"); return
             case "0": onCommand("zoomActual"); return
@@ -319,6 +415,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             sync(); return
         default: break
         }
+        if flags.isEmpty || flags == .shift, chars == "m" {
+            let s = ToolKind.shapes
+            selectTool(s.firstIndex(of: doc.tool).map { s[($0 + 1) % s.count] } ?? lastShape)
+            return
+        }
         if flags.isEmpty || flags == .shift, let t = ToolKind.from(key: chars) {
             selectTool(t)
             return
@@ -326,7 +427,10 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         super.keyDown(with: e)
     }
 
+    private var lastShape: ToolKind = .arrow
+
     func selectTool(_ t: ToolKind) {
+        if ToolKind.shapes.contains(t) { lastShape = t }
         if t == .background {
             if doc.tool == .background { doc.background.enabled.toggle() } else { doc.background.enabled = true }
         }
