@@ -1,0 +1,15 @@
+.build/
+build/
+dist/
+*.dmg
+.DS_Store
+windows/node_modules/
+windows/dist/
+windows/src-tauri/target/
+windows/src-tauri/gen/
+
+# Local, não publicar
+SPEC.md
+.claude/
+*.p12
+*.key

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>pt-BR</string>
+	<key>CFBundleExecutable</key><string>CodeShot</string>
+	<key>CFBundleIdentifier</key><string>app.codeshot.CodeShot</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>CodeShot</string>
+	<key>CFBundleDisplayName</key><string>CodeShot</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>__VERSION__</string>
+	<key>CFBundleVersion</key><string>__BUILD__</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<key>LSUIElement</key><true/>
+	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSSupportsAutomaticTermination</key><false/>
+	<key>NSHumanReadableCopyright</key><string>© CodeShot</string>
+	<key>NSMicrophoneUsageDescription</key><string>O CodeShot usa o microfone para gravar sua voz junto com a gravação de tela.</string>
+	<key>NSCameraUsageDescription</key><string>O CodeShot usa a câmera para sobrepor a webcam nas gravações de tela.</string>
+	<key>NSAppleEventsUsageDescription</key><string>O CodeShot usa automação para ativar/desativar o modo Foco durante gravações.</string>
+	<key>NSScreenCaptureUsageDescription</key><string>O CodeShot precisa gravar a tela para fazer capturas e gravações.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>app.codeshot.url</string>
+			<key>CFBundleURLSchemes</key><array><string>codeshot</string></array>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Imagem</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>public.image</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>Vídeo</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>public.movie</string></array>
+		</dict>
+	</array>
+</dict>
+</plist>
