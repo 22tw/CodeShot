@@ -11,7 +11,7 @@ import Security
 final class Updater {
     static let shared = Updater()
 
-    static let repo = "marquessrafa/CodeShot"
+    static let repo = "22tw/CodeShot"
     static let assetName = "CodeShot-macOS.zip"
 
     private var timer: Timer?
