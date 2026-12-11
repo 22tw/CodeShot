@@ -13,6 +13,7 @@ const CAPTURE: Entry[] = [
   { id: "capture_window", icon: "window", label: "Janela", tint: "#14b8a6" },
   { id: "self_timer", icon: "timer", label: "Com timer", tint: "#f59e0b" },
   { id: "capture_text", icon: "ocr", label: "Texto (OCR)", tint: "#ec4899" },
+  { id: "capture_scrolling", icon: "scroll", label: "Rolagem", tint: "#22c55e" },
 ];
 
 const COPY: Entry[] = [

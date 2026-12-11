@@ -18,6 +18,11 @@ pub fn perform(app: &AppHandle, action: &str) {
         "capture_window" => capture::begin(app, Mode::Window),
         "capture_text" => capture::begin(app, Mode::Ocr),
         "self_timer" => capture::begin(app, Mode::Timer),
+        "capture_scrolling" => {
+            if !crate::scroll::active(app) {
+                capture::begin(app, Mode::Scrolling)
+            }
+        }
         "capture_previous" => capture::capture_previous(app),
         "capture_fullscreen" => capture::capture_fullscreen(app, None),
         "record_video" | "record_gif" => {

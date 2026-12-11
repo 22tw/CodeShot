@@ -28,6 +28,7 @@ const ACTIONS: [string, string, string][] = [
   ["capture_window", "Capturar janela", "window"],
   ["self_timer", "Captura com timer", "timer"],
   ["capture_text", "Capturar texto (OCR)", "ocr"],
+  ["capture_scrolling", "Captura com rolagem", "scroll"],
   ["copy_area", "Copiar área (sem abrir nada)", "clipcopy"],
   ["copy_window", "Copiar janela", "clipcopy"],
   ["copy_fullscreen", "Copiar tela cheia", "clipcopy"],
@@ -206,7 +207,7 @@ export async function mount(root: HTMLElement) {
   const DEFAULTS: Record<string, string> = {
     all_in_one: "Ctrl+Shift+1", copy_area: "Ctrl+Shift+Alt+2", copy_fullscreen: "Ctrl+Shift+Alt+3", copy_window: "Ctrl+Shift+Alt+4",
     capture_area: "Ctrl+Shift+2", capture_fullscreen: "Ctrl+Shift+3", capture_window: "Ctrl+Shift+4",
-    capture_previous: "Ctrl+Shift+5", capture_text: "Ctrl+Shift+6", record_video: "Ctrl+Shift+7",
+    capture_previous: "Ctrl+Shift+5", capture_text: "Ctrl+Shift+6", capture_scrolling: "Ctrl+Shift+9", record_video: "Ctrl+Shift+7",
     record_gif: "Ctrl+Shift+8", self_timer: "", open_history: "", open_editor: "",
   };
 

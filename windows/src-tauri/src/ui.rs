@@ -820,6 +820,77 @@ pub fn show_recbar(app: &AppHandle, mon: &MonitorInfo, area: &Area, gif: bool) {
     }
 }
 
+// MARK: captura com rolagem
+
+/// Borda da área (não recebe cliques e não aparece nas capturas).
+pub fn show_scroll_frame(app: &AppHandle, mon: &MonitorInfo, area: &Area) {
+    let b = (3.0 * mon.scale as f64).round() as i32;
+    let (x, y) = (mon.x + area.x as i32 - b, mon.y + area.y as i32 - b);
+    let (w, h) = (area.width + 2 * b as u32, area.height + 2 * b as u32);
+    if let Ok(win) = WebviewWindowBuilder::new(app, "scrollframe", url(&format!("page=scrollframe&b={b}")))
+        .title("CodeShot — Área de rolagem")
+        .decorations(false)
+        .transparent(true)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .focused(false)
+        .visible(false)
+        .build()
+    {
+        no_transitions(&win);
+        exclude_from_capture(&win);
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+        let _ = win.set_size(PhysicalSize::new(w, h));
+        let _ = win.set_ignore_cursor_events(true);
+        let _ = win.show();
+    }
+}
+
+/// Painel de controle da captura com rolagem, abaixo da área (ou acima / dentro).
+pub fn show_scrollbar(app: &AppHandle, mon: &MonitorInfo, area: &Area) {
+    let scale = mon.scale as f64;
+    let (bw, bh) = (700.0, 84.0);
+    let pw = (bw * scale) as i32;
+    let ph = (bh * scale) as i32;
+    let gap = (12.0 * scale) as i32;
+    let (ax, ay) = (mon.x + area.x as i32, mon.y + area.y as i32);
+    let (aw, ah) = (area.width as i32, area.height as i32);
+    let mut x = ax + aw / 2 - pw / 2;
+    let mut y = ay + ah + gap;
+    if y + ph > mon.y + mon.height as i32 {
+        y = ay - ph - gap;
+        if y < mon.y {
+            y = ay + ah - ph - gap;
+        }
+    }
+    x = x.clamp(mon.x, mon.x + mon.width as i32 - pw);
+    if let Ok(win) = WebviewWindowBuilder::new(app, "scrollbar", url("page=scrollbar"))
+        .title("CodeShot — Captura com rolagem")
+        .decorations(false)
+        .transparent(true)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .inner_size(bw, bh)
+        .build()
+    {
+        no_transitions(&win);
+        exclude_from_capture(&win);
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
+pub fn close_scroll_windows(app: &AppHandle) {
+    for l in ["scrollframe", "scrollbar"] {
+        if let Some(w) = app.get_webview_window(l) {
+            let _ = w.close();
+        }
+    }
+}
+
 pub fn close_recbar(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("recbar") {
         let _ = w.close();

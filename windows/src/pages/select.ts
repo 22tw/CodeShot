@@ -10,6 +10,7 @@ type Rect = { x: number; y: number; w: number; h: number };
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 
 const HINT: Record<string, string> = {
+  scrolling: "Arraste a área que vai rolar (ex.: o conteúdo da página) · Esc cancela",
   area: "Arraste para capturar · Enter usa a área anterior · Esc cancela",
   window: "Clique numa janela para capturar · Esc cancela",
   ocr: "Arraste sobre o texto para reconhecer · Esc cancela",
@@ -258,6 +259,7 @@ export async function mount(root: HTMLElement) {
       div(),
       btn("ocr", "Texto", () => finish("ocr")),
       btn("timer", "Timer", () => finish("timer")),
+      btn("scroll", "Rolagem", () => finish("scrolling")),
       div(),
       btn("video", "Vídeo", () => { mode = "video"; update(); }),
       btn("film", "GIF", () => { mode = "gif"; update(); }),

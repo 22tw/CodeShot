@@ -55,6 +55,7 @@ pub const DEFAULT_SHORTCUTS: &[(&str, &str)] = &[
     ("capture_window", "Ctrl+Shift+4"),
     ("capture_previous", "Ctrl+Shift+5"),
     ("capture_text", "Ctrl+Shift+6"),
+    ("capture_scrolling", "Ctrl+Shift+9"),
     ("record_video", "Ctrl+Shift+7"),
     ("record_gif", "Ctrl+Shift+8"),
     ("copy_area", "Ctrl+Shift+Alt+2"),

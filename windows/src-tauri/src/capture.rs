@@ -46,6 +46,8 @@ pub enum Mode {
     Timer,
     Video,
     Gif,
+    /// Captura com rolagem.
+    Scrolling,
 }
 
 /// Área em pixels físicos relativa ao monitor `monitor`.
@@ -383,6 +385,7 @@ pub async fn finish_selection(app: AppHandle, area: Area, action: Option<String>
         Some("capture") => Mode::Area,
         Some("ocr") => Mode::Ocr,
         Some("timer") => Mode::Timer,
+        Some("scrolling") => Mode::Scrolling,
         Some("video") => Mode::Video,
         Some("gif") => Mode::Gif,
         _ if mode == Mode::AllInOne => Mode::Area,
@@ -404,6 +407,7 @@ pub async fn finish_selection(app: AppHandle, area: Area, action: Option<String>
                 deliver_image(&app, img, forced);
             }
         }
+        Mode::Scrolling => crate::scroll::begin(&app, area, info),
         Mode::Ocr => {
             let Some(img) = img else { return Ok(()) };
             let keep = settings::get(&app).ocr_keep_breaks;

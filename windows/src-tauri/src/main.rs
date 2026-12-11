@@ -7,6 +7,7 @@ mod clip;
 mod history;
 mod ocr;
 mod record;
+mod scroll;
 mod settings;
 mod ui;
 mod updater;
@@ -25,6 +26,7 @@ pub struct AppState {
     pub last_area: Mutex<Option<capture::Area>>,
     pub settings: Mutex<settings::Settings>,
     pub recorder: Mutex<Option<record::Recording>>,
+    pub scroll: Mutex<Option<scroll::Session>>,
     pub session: Mutex<capture::Session>,
     pub pool: Mutex<ui::Pool>,
     pub menu: Mutex<ui::MenuState>,
@@ -72,6 +74,9 @@ fn main() {
             record::stop_recording,
             record::recording_control,
             record::list_mics,
+            scroll::scroll_status,
+            scroll::scroll_preview,
+            scroll::scroll_control,
             ui::warm_ready,
             ui::warm_ack,
             ui::show_focused,

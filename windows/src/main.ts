@@ -14,6 +14,8 @@ const routes: Record<string, () => Promise<Page>> = {
   recbar: () => import("./pages/recbar"),
   toast: () => import("./pages/toast"),
   menu: () => import("./pages/menu"),
+  scrollframe: () => import("./pages/scrollframe"),
+  scrollbar: () => import("./pages/scrollbar"),
 };
 
 const page = params.get("page") ?? "settings";

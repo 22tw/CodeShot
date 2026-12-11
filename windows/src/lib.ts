@@ -9,10 +9,11 @@ import {
   ExternalLink, Crosshair, SquareDashed, Pause, Mic, Play, RotateCcw, ClipboardCopy, Maximize,
   Power, RefreshCw, Repeat2, ImagePlus, ChevronRight,
   Eye, Lock, Bold, Italic, Underline, CaseSensitive, CaseUpper, CaseLower,
-  TextAlignStart, TextAlignCenter, TextAlignEnd, TextAlignJustify, PanelRight, PanelRightClose, GripVertical,
+  TextAlignStart, TextAlignCenter, TextAlignEnd, TextAlignJustify, PanelRight, PanelRightClose, GripVertical, ScrollText, Check,
 } from "lucide";
 
 const ICONS: Record<string, IconNode> = {
+  scroll: ScrollText, check: Check,
   select: MousePointer2, crop: Crop, arrow: ArrowUpRight, line: Slash, rect: Square,
   filled: RectangleHorizontal, ellipse: Circle, pencil: Pencil, highlighter: Highlighter, text: Type,
   counter: [
